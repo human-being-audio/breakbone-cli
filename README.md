@@ -2,11 +2,12 @@
 
 > **Status: In development** — preview CLI and `v2` weights while the full Breakbone DAW plugin is in development.
 
-**Zero-dependency C++20 neural 6-stem drum decompiler & MIDI extractor** by [Human Being Audio](https://humanbeingaudio.com).
+**Self-contained C++20 neural 6-stem drum decompiler & MIDI extractor** by [Human Being Audio](https://humanbeingaudio.com) — no Python, PyTorch, or ONNX Runtime.
 
 Breakbone takes any stereo drum recording — vintage breaks, full-length studio drum tracks, live kit recordings, or drum stems extracted by full-mix splitters like [Meta DeFormer](https://github.com/facebookresearch/DeFormer) — and decomposes it into **6 phase-coherent stereo stems** plus **drum MIDI**, with exact **unity-null reconstruction (`< -125 dB`)**.
 
-- **Zero Python / Zero PyTorch / Zero ONNX Runtime:** Pure C++20 with Apple Accelerate BLAS (macOS) and AVX2+FMA (x86-64). Compiles in ~3 seconds with no external downloads.
+- **No ML runtime dependencies:** Pure C++20 inference (vendored single-header BSD `pocketfft`, Apple Accelerate BLAS on macOS, AVX2+FMA on x86-64). Builds in ~3 seconds with only CMake + a C++20 compiler.
+- **Weights fetched separately from Hugging Face:** On first run, `breakbone` downloads and SHA-256 verifies [`Breakbone-v2.bbm`](https://huggingface.co/seandearnaley/breakbone) (`20.7 MB`) from Hugging Face via `curl` into `~/.cache/breakbone/` (or runs fully offline with `--model /path/to/Breakbone-v2.bbm`). WAV files are decoded natively; non-WAV inputs (`FLAC`, `AIFF`, `MP3`, `M4A`, `OGG`) optionally use `afconvert` (macOS) or `ffmpeg`.
 - **Arbitrary track length:** Automatically runs parallel multi-threaded `4.0 s` overlap-add windows (`0.75 s` raised-cosine crossfade) across full 3–10+ minute drum tracks with bounded memory (**`15.4× realtime` on Apple M4 Studio `-j 8`**, ~`11.7 s` for a full 3-minute stereo 48 kHz drum track).
 - **Exact unity null:** Summing all 6 output stems reproduces the original input to better than `-125 dB` (`-136 dB` at native 48 kHz), so stems drop straight into a mix with zero comb filtering.
 
