@@ -1,0 +1,9 @@
+build/
+.DS_Store
+*.bbm
+*.wav
+*.mid
+*_stems/
+.vscode/
+.idea/
+compile_commands.json
