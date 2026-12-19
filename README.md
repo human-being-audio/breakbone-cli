@@ -1,5 +1,7 @@
 # Breakbone CLI
 
+> **Status: In development** — preview CLI and `v2` weights while the full Breakbone DAW plugin is in development.
+
 **Zero-dependency C++20 neural 6-stem drum decompiler & MIDI extractor** by [Human Being Audio](https://humanbeingaudio.com).
 
 Breakbone takes any stereo drum recording — vintage breaks, full-length studio drum tracks, live kit recordings, or drum stems extracted by full-mix splitters like [Meta DeFormer](https://github.com/facebookresearch/DeFormer) — and decomposes it into **6 phase-coherent stereo stems** plus **drum MIDI**, with exact **unity-null reconstruction (`< -125 dB`)**.
@@ -123,7 +125,7 @@ Stage 1 transcription on held-out real human drummers (GMD): **`0.945` F1 @ 20 m
 
 ## Looking for the Real-Time DAW Instrument?
 
-This CLI provides offline stem & MIDI extraction. For real-time playback inside Ableton Live, Logic Pro, Bitwig, and Reaper — with **7× stereo phase-aligned multi-outputs**, **interactive neural hit pill editing**, **STN Snare Retune**, **Ghost Rescue**, **phase-locked Sub-Kick Swap**, **HIIR-oversampled Bus Drive**, and **drag-and-drop WAV/MIDI** — see the official **Breakbone** VST3 / AU / CLAP plugin at [humanbeingaudio.com](https://humanbeingaudio.com).
+This CLI provides offline stem & MIDI extraction. The full real-time **Breakbone** VST3 / AU / CLAP DAW instrument — with **7× stereo phase-aligned multi-outputs**, **interactive neural hit pill editing**, **STN Snare Retune**, **Ghost Rescue**, **phase-locked Sub-Kick Swap**, **HIIR-oversampled Bus Drive**, and **drag-and-drop WAV/MIDI** — is currently **in development** at [humanbeingaudio.com](https://humanbeingaudio.com).
 
 ---
 
