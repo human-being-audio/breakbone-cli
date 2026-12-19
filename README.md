@@ -2,7 +2,7 @@
 
 > **Status: In development** — preview CLI and `v2` weights while the full Breakbone DAW plugin is in development.
 >
-> **Research Manuscript & Interactive Audio Demos:** [humanbeingaudio.com/research/breakbone](https://humanbeingaudio.com/research/breakbone) — AI-authored scientific monograph (Gemini Neon · Extra High Reasoning × Sean Dearnaley) with 48 kHz lossless CC0 stem comparisons, architecture equations, negative ablations, and compute ledger.
+> **Research Manuscript & Interactive Audio Demos:** [humanbeingaudio.com/research/breakbone](https://humanbeingaudio.com/research/breakbone) — AI-authored scientific monograph (sole developer **Sean Dearnaley** × Gemini Neon · Extra High Reasoning) with 48 kHz lossless CC0 stem comparisons, architecture equations, negative ablations, and compute ledger.
 
 **Self-contained C++20 neural 6-stem drum decompiler & MIDI extractor** by [Human Being Audio](https://humanbeingaudio.com) — no Python, PyTorch, or ONNX Runtime.
 
