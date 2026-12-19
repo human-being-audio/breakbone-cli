@@ -6,7 +6,9 @@
 
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <numbers>
 #include <string>
@@ -66,6 +68,106 @@ void testWavRoundTrip() {
         CHECK(maxErr < tol);
         std::error_code ec;
         std::filesystem::remove(path, ec);
+    }
+
+    // Verify mono 16-bit WAV and WAVE_FORMAT_EXTENSIBLE (float32) decoding.
+    {
+        const auto monoPath = tmpDir / "breakbone_test_mono.wav";
+        std::vector<std::uint8_t> wav;
+        auto push16 = [&](std::uint16_t v) {
+            wav.push_back(static_cast<std::uint8_t>(v & 0xFFu));
+            wav.push_back(static_cast<std::uint8_t>((v >> 8u) & 0xFFu));
+        };
+        auto push32 = [&](std::uint32_t v) {
+            wav.push_back(static_cast<std::uint8_t>(v & 0xFFu));
+            wav.push_back(static_cast<std::uint8_t>((v >> 8u) & 0xFFu));
+            wav.push_back(static_cast<std::uint8_t>((v >> 16u) & 0xFFu));
+            wav.push_back(static_cast<std::uint8_t>((v >> 24u) & 0xFFu));
+        };
+        constexpr std::uint32_t kMonoFrames = 64;
+        wav.insert(wav.end(), {'R', 'I', 'F', 'F'});
+        push32(36u + kMonoFrames * 2u);
+        wav.insert(wav.end(), {'W', 'A', 'V', 'E', 'f', 'm', 't', ' '});
+        push32(16u);
+        push16(1u); // PCM
+        push16(1u); // mono
+        push32(44100u);
+        push32(44100u * 2u);
+        push16(2u);
+        push16(16u);
+        wav.insert(wav.end(), {'d', 'a', 't', 'a'});
+        push32(kMonoFrames * 2u);
+        for (std::uint32_t i = 0; i < kMonoFrames; ++i)
+            push16(static_cast<std::uint16_t>(static_cast<std::int16_t>(16384)));
+        {
+            std::ofstream f(monoPath, std::ios::binary | std::ios::trunc);
+            f.write(reinterpret_cast<const char*>(wav.data()), static_cast<std::streamsize>(wav.size()));
+        }
+        bb::AudioBuffer mono;
+        std::string err;
+        CHECK(bb::readWavFile(monoPath, mono, err));
+        CHECK(mono.sampleRate == 44100);
+        CHECK(mono.sourceChannels == 1);
+        CHECK(mono.numFrames() == static_cast<int>(kMonoFrames));
+        CHECK(std::abs(mono.left[0] - 0.5f) < 1.0e-3f);
+        CHECK(mono.left[0] == mono.right[0]);
+        std::error_code ec;
+        std::filesystem::remove(monoPath, ec);
+    }
+
+    {
+        const auto extPath = tmpDir / "breakbone_test_extensible.wav";
+        std::vector<std::uint8_t> wav;
+        auto push16 = [&](std::uint16_t v) {
+            wav.push_back(static_cast<std::uint8_t>(v & 0xFFu));
+            wav.push_back(static_cast<std::uint8_t>((v >> 8u) & 0xFFu));
+        };
+        auto push32 = [&](std::uint32_t v) {
+            wav.push_back(static_cast<std::uint8_t>(v & 0xFFu));
+            wav.push_back(static_cast<std::uint8_t>((v >> 8u) & 0xFFu));
+            wav.push_back(static_cast<std::uint8_t>((v >> 16u) & 0xFFu));
+            wav.push_back(static_cast<std::uint8_t>((v >> 24u) & 0xFFu));
+        };
+        constexpr std::uint32_t kExtFrames = 32;
+        wav.insert(wav.end(), {'R', 'I', 'F', 'F'});
+        push32(4u + (8u + 40u) + (8u + kExtFrames * 8u));
+        wav.insert(wav.end(), {'W', 'A', 'V', 'E', 'f', 'm', 't', ' '});
+        push32(40u);
+        push16(0xFFFEu); // WAVE_FORMAT_EXTENSIBLE
+        push16(2u);
+        push32(48000u);
+        push32(48000u * 8u);
+        push16(8u);
+        push16(32u);
+        push16(22u); // cbSize
+        push16(32u); // validBitsPerSample
+        push32(3u);  // speaker mask L|R
+        push16(3u);  // SubFormat IEEE float
+        for (int b = 0; b < 14; ++b)
+            wav.push_back(0u);
+        wav.insert(wav.end(), {'d', 'a', 't', 'a'});
+        push32(kExtFrames * 8u);
+        for (std::uint32_t i = 0; i < kExtFrames; ++i) {
+            const float l = 0.25f, r = -0.75f;
+            std::uint32_t bl = 0, br = 0;
+            std::memcpy(&bl, &l, 4);
+            std::memcpy(&br, &r, 4);
+            push32(bl);
+            push32(br);
+        }
+        {
+            std::ofstream f(extPath, std::ios::binary | std::ios::trunc);
+            f.write(reinterpret_cast<const char*>(wav.data()), static_cast<std::streamsize>(wav.size()));
+        }
+        bb::AudioBuffer ext;
+        std::string err;
+        CHECK(bb::readWavFile(extPath, ext, err));
+        CHECK(ext.sampleRate == 48000);
+        CHECK(ext.numFrames() == static_cast<int>(kExtFrames));
+        CHECK(std::abs(ext.left[0] - 0.25f) < 1.0e-6f);
+        CHECK(std::abs(ext.right[0] + 0.75f) < 1.0e-6f);
+        std::error_code ec;
+        std::filesystem::remove(extPath, ec);
     }
 }
 

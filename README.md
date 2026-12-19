@@ -77,6 +77,7 @@ Non-WAV formats (`FLAC`, `AIFF`, `MP3`, `M4A`, `OGG`) are decoded transparently 
 -m, --model <path>      Path to Breakbone-v2.bbm (default: $BREAKBONE_MODEL or cache)
     --repo <owner/repo> Hugging Face repo for auto-download (default: $BREAKBONE_HF_REPO)
     --download          Download & SHA-256 verify Breakbone-v2.bbm to cache and exit
+    --force             With --download, overwrite any existing cached model file
     --format <fmt>      Output WAV format: float32 (default) | pcm24 | pcm16
     --stems <list>      Subset: kick,snare,ghost,hats,ride,room (default: all)
     --no-midi           Skip writing Groove.mid
@@ -96,7 +97,7 @@ Breakbone is trained strictly on **drum tracks** (isolated kits, breaks, drum bu
 To decompose an entire mixed song into **17 phase-coherent stems + drum MIDI**, pair [Meta DeFormer](https://github.com/facebookresearch/DeFormer) (12 instrument stems) with `breakbone`:
 
 ```sh
-./scripts/deformer_17stem.sh /path/to/song.wav ./output_17stems
+DEFORMER_DIR=/path/to/DeFormer ./scripts/deformer_17stem.sh /path/to/song.wav ./output_17stems
 ```
 
 1. **DeFormer** splits the song into 12 instrument families (`drums`, `bass`, `vocals`, `piano`, `ac_guitar`, `e_guitar`, `wind`, `pitched_perc`, `keys`, `sitar`, `sfx`, `strings`).

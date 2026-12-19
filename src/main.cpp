@@ -85,10 +85,37 @@ bool runInheritedProcess(const std::vector<std::string>& args) {
         return false;
     return WIFEXITED(status) && WEXITSTATUS(status) == 0;
 #else
+    auto quoteWinArg = [](const std::string& arg) -> std::string {
+        if (!arg.empty() && arg.find_first_of(" \t\n\v\"") == std::string::npos)
+            return arg;
+        std::string out = "\"";
+        for (std::size_t i = 0; i < arg.size(); ++i) {
+            std::size_t backslashes = 0;
+            while (i < arg.size() && arg[i] == '\\') {
+                ++backslashes;
+                ++i;
+            }
+            if (i == arg.size()) {
+                out.append(backslashes * 2, '\\');
+            } else if (arg[i] == '"') {
+                out.append(backslashes * 2 + 1, '\\');
+                out.push_back('"');
+            } else {
+                out.append(backslashes, '\\');
+                out.push_back(arg[i]);
+            }
+        }
+        out.push_back('"');
+        return out;
+    };
+    std::vector<std::string> quoted;
+    quoted.reserve(args.size());
     std::vector<const char*> argv;
     argv.reserve(args.size() + 1);
-    for (const auto& s : args)
-        argv.push_back(s.c_str());
+    for (std::size_t i = 0; i < args.size(); ++i) {
+        quoted.push_back(i == 0 ? args[i] : quoteWinArg(args[i]));
+        argv.push_back(quoted.back().c_str());
+    }
     argv.push_back(nullptr);
     return _spawnvp(_P_WAIT, argv[0], argv.data()) == 0;
 #endif
@@ -211,6 +238,7 @@ void printUsage() {
         << "      --repo <owner/repo> Hugging Face model repo (default: $BREAKBONE_HF_REPO or " << kDefaultHfRepo
         << ")\n"
         << "      --download          Download & SHA-256 verify Breakbone-v2.bbm to cache and exit\n"
+        << "      --force             With --download, overwrite any existing cached model file\n"
         << "      --format <fmt>      WAV output format: float32 (default) | pcm24 | pcm16\n"
         << "      --stems <list>      Comma-separated subset: kick,snare,ghost,hats,ride,room\n"
         << "      --no-midi           Skip writing Groove.mid\n"
@@ -256,7 +284,37 @@ bool parseStemMask(std::string_view spec, std::array<bool, bb::kStemCount>& mask
             break;
         pos = comma + 1;
     }
+    if (!std::any_of(mask.begin(), mask.end(), [](bool v) { return v; })) {
+        error = "--stems requires at least one stem key (valid: kick,snare,ghost,hats,ride,room,all)";
+        return false;
+    }
     return true;
+}
+
+bool parseStrictDouble(const std::string& text, double& out) noexcept {
+    try {
+        std::size_t idx = 0;
+        const double v = std::stod(text, &idx);
+        if (idx != text.size() || !std::isfinite(v))
+            return false;
+        out = v;
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
+bool parseStrictInt(const std::string& text, int& out) noexcept {
+    try {
+        std::size_t idx = 0;
+        const int v = std::stoi(text, &idx);
+        if (idx != text.size())
+            return false;
+        out = v;
+        return true;
+    } catch (...) {
+        return false;
+    }
 }
 
 } // namespace
@@ -279,6 +337,7 @@ int main(int argc, char** argv) {
     bool writeMidi = true;
     bool writeJson = false;
     bool downloadOnly = false;
+    bool forceDownload = false;
     bool verifyNull = false;
     bool quiet = false;
     int threads = 0;
@@ -308,6 +367,8 @@ int main(int argc, char** argv) {
             hfRepo = requireArg(i, arg);
         } else if (arg == "--download") {
             downloadOnly = true;
+        } else if (arg == "--force") {
+            forceDownload = true;
         } else if (arg == "--format") {
             const std::string fmt = requireArg(i, arg);
             if (fmt == "float32" || fmt == "f32" || fmt == "32f")
@@ -331,9 +392,17 @@ int main(int argc, char** argv) {
         } else if (arg == "--json") {
             writeJson = true;
         } else if (arg == "--bpm") {
-            bpmOverride = std::atof(requireArg(i, arg).c_str());
+            const std::string val = requireArg(i, arg);
+            if (!parseStrictDouble(val, bpmOverride) || bpmOverride < 20.0 || bpmOverride > 400.0) {
+                std::cerr << "Error: invalid --bpm '" << val << "' (expected number in 20..400)\n";
+                return 2;
+            }
         } else if (arg == "-j" || arg == "--threads") {
-            threads = std::atoi(requireArg(i, arg).c_str());
+            const std::string val = requireArg(i, arg);
+            if (!parseStrictInt(val, threads) || threads < 1) {
+                std::cerr << "Error: invalid --threads '" << val << "' (expected integer >= 1)\n";
+                return 2;
+            }
         } else if (arg == "--verify-null") {
             verifyNull = true;
         } else if (arg == "-q" || arg == "--quiet") {
@@ -355,7 +424,7 @@ int main(int argc, char** argv) {
     }
 
     if (downloadOnly) {
-        if (fs::exists(modelPath) && bb::sha256FileHex(modelPath) == bb::kBreakboneV2Sha256) {
+        if (!forceDownload && fs::exists(modelPath) && bb::sha256FileHex(modelPath) == bb::kBreakboneV2Sha256) {
             if (!quiet)
                 std::cout << "Model already cached and verified: " << modelPath.string() << "\n";
             return 0;
@@ -391,7 +460,8 @@ int main(int argc, char** argv) {
             std::cerr << "Loaded " << modelPath.filename().string() << " (" << std::fixed << std::setprecision(0)
                       << loadMs << " ms)\n";
     } catch (const std::exception& ex) {
-        std::cerr << "Error loading model '" << modelPath.string() << "': " << ex.what() << "\n";
+        std::cerr << "Error loading model '" << modelPath.string() << "': " << ex.what() << "\n"
+                  << "Hint: if the cached file is corrupted, re-download with: breakbone --download --force\n";
         return 1;
     }
 
@@ -400,6 +470,11 @@ int main(int argc, char** argv) {
     int failures = 0;
 
     for (const auto& inputPath : inputs) {
+        if (fs::is_directory(inputPath)) {
+            std::cerr << "Error: input is a directory, expected audio file(s): " << inputPath.string() << "\n";
+            ++failures;
+            continue;
+        }
         bb::AudioBuffer audio;
         std::string ioErr;
         if (!bb::loadAudioFile(inputPath, audio, ioErr)) {

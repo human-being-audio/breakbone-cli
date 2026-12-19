@@ -13,7 +13,7 @@ jobs:
         os: [macos-15, ubuntu-24.04, windows-2022]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Configure
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release
@@ -24,11 +24,15 @@ jobs:
       - name: Test
         run: ctest --test-dir build -C Release --output-on-failure
 
-      - name: Smoke CLI help
+      - name: Smoke CLI help & argument validation
         shell: bash
         run: |
+          BIN=./build/breakbone
           if [ -f build/Release/breakbone.exe ]; then
-            ./build/Release/breakbone.exe --help
-          else
-            ./build/breakbone --help
+            BIN=./build/Release/breakbone.exe
           fi
+          "$BIN" --help
+          "$BIN" --version
+          ! "$BIN" --stems "" dummy.wav
+          ! "$BIN" --bpm -5 dummy.wav
+          ! "$BIN" -j 0 dummy.wav

@@ -69,10 +69,37 @@ bool runQuietProcess(const std::vector<std::string>& args) {
         return false;
     return WIFEXITED(status) && WEXITSTATUS(status) == 0;
 #else
+    auto quoteWinArg = [](const std::string& arg) -> std::string {
+        if (!arg.empty() && arg.find_first_of(" \t\n\v\"") == std::string::npos)
+            return arg;
+        std::string out = "\"";
+        for (std::size_t i = 0; i < arg.size(); ++i) {
+            std::size_t backslashes = 0;
+            while (i < arg.size() && arg[i] == '\\') {
+                ++backslashes;
+                ++i;
+            }
+            if (i == arg.size()) {
+                out.append(backslashes * 2, '\\');
+            } else if (arg[i] == '"') {
+                out.append(backslashes * 2 + 1, '\\');
+                out.push_back('"');
+            } else {
+                out.append(backslashes, '\\');
+                out.push_back(arg[i]);
+            }
+        }
+        out.push_back('"');
+        return out;
+    };
+    std::vector<std::string> quoted;
+    quoted.reserve(args.size());
     std::vector<const char*> argv;
     argv.reserve(args.size() + 1);
-    for (const auto& s : args)
-        argv.push_back(s.c_str());
+    for (std::size_t i = 0; i < args.size(); ++i) {
+        quoted.push_back(i == 0 ? args[i] : quoteWinArg(args[i]));
+        argv.push_back(quoted.back().c_str());
+    }
     argv.push_back(nullptr);
     const intptr_t rc = _spawnvp(_P_WAIT, argv[0], argv.data());
     return rc == 0;

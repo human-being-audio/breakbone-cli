@@ -4,29 +4,42 @@
 # 17-Stem Full-Track Pipeline: Meta DeFormer (12 stems) + Breakbone CLI (6 drum sub-stems + MIDI).
 #
 # Prerequisites:
-#   1. Install DeFormer: https://github.com/facebookresearch/DeFormer
+#   1. Clone & install DeFormer: https://github.com/facebookresearch/DeFormer (uses `pixi`)
+#      and download a checkpoint (e.g., checkpoints/deformer_m.pt)
 #   2. Build breakbone-cli and ensure `breakbone` is on PATH (or set BREAKBONE_BIN)
 #
 # Usage:
-#   ./scripts/deformer_17stem.sh /path/to/song.wav [output_dir]
+#   DEFORMER_DIR=/path/to/DeFormer DEFORMER_CKPT=checkpoints/deformer_m.pt \
+#     ./scripts/deformer_17stem.sh /path/to/song.wav [output_dir]
 
 set -euo pipefail
 
 if [ "$#" -lt 1 ]; then
-  echo "Usage: $0 <song.wav|flac|mp3> [output_dir]" >&2
+  echo "Usage: DEFORMER_DIR=/path/to/DeFormer $0 <song.wav|flac|mp3> [output_dir]" >&2
   exit 2
 fi
 
-INPUT="$1"
+INPUT="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 BASENAME="$(basename "${INPUT%.*}")"
-OUT_DIR="${2:-${BASENAME}_17stems}"
+OUT_DIR_RAW="${2:-${BASENAME}_17stems}"
+mkdir -p "$OUT_DIR_RAW"
+OUT_DIR="$(cd "$OUT_DIR_RAW" && pwd)"
+
 BREAKBONE_BIN="${BREAKBONE_BIN:-breakbone}"
-DEFORMER_CMD="${DEFORMER_CMD:-python3 -m deformer.separate}"
+DEFORMER_DIR="${DEFORMER_DIR:-}"
+DEFORMER_CKPT="${DEFORMER_CKPT:-checkpoints/deformer_m.pt}"
 
-mkdir -p "$OUT_DIR"
-
-echo "==> Step 1/2: Running DeFormer (12 instrument stems)..."
-$DEFORMER_CMD "$INPUT" --out "$OUT_DIR/deformer"
+if [ -n "${DEFORMER_CMD:-}" ]; then
+  echo "==> Step 1/2: Running custom DeFormer command..."
+  $DEFORMER_CMD "$INPUT" -o "$OUT_DIR/deformer"
+else
+  if [ -z "$DEFORMER_DIR" ] || [ ! -d "$DEFORMER_DIR" ]; then
+    echo "Error: set DEFORMER_DIR=/path/to/DeFormer (cloned from https://github.com/facebookresearch/DeFormer)" >&2
+    exit 2
+  fi
+  echo "==> Step 1/2: Running DeFormer (12 instrument stems via pixi)..."
+  (cd "$DEFORMER_DIR" && pixi run separate --ckpt "$DEFORMER_CKPT" "$INPUT" -o "$OUT_DIR/deformer")
+fi
 
 DRUMS_WAV="$(find "$OUT_DIR/deformer" -maxdepth 3 -iname '*drums*.wav' | head -n 1)"
 if [ -z "$DRUMS_WAV" ] || [ ! -f "$DRUMS_WAV" ]; then
