@@ -30,15 +30,13 @@ extern char** environ;
 #endif
 
 #ifndef BREAKBONE_CLI_VERSION
-#define BREAKBONE_CLI_VERSION "0.1.0"
+#define BREAKBONE_CLI_VERSION "0.2.0"
 #endif
 
 namespace {
 
 namespace fs = std::filesystem;
 
-// Default Hugging Face model repo (override via --repo or BREAKBONE_HF_REPO).
-// Update once published under your Hugging Face namespace or human-being-audio org.
 constexpr std::string_view kDefaultHfRepo = "seandearnaley/breakbone";
 
 std::string getEnvStr(const char* name) {
@@ -121,8 +119,8 @@ bool runInheritedProcess(const std::vector<std::string>& args) {
 #endif
 }
 
-bool downloadModelFromHf(const std::string& repoId, const fs::path& destPath, bool quiet, std::string& error) {
-    // Validate repoId to prevent malformed URLs (allow A-Za-z0-9._-/ only).
+bool downloadModelFromHf(const std::string& repoId, std::string_view filename, std::string_view expectedSha,
+                         const fs::path& destPath, bool quiet, std::string& error) {
     if (repoId.empty() || repoId.find('/') == std::string::npos) {
         error = "Invalid Hugging Face repo ID: '" + repoId + "' (expected owner/repo)";
         return false;
@@ -140,10 +138,9 @@ bool downloadModelFromHf(const std::string& repoId, const fs::path& destPath, bo
     const fs::path tmpPath = destPath.string() + ".download";
     fs::remove(tmpPath, ec);
 
-    const std::string url =
-        "https://huggingface.co/" + repoId + "/resolve/main/" + std::string(bb::kBreakboneV2Filename);
+    const std::string url = "https://huggingface.co/" + repoId + "/resolve/main/" + std::string(filename);
     if (!quiet) {
-        std::cerr << "Downloading " << bb::kBreakboneV2Filename << " from " << url << "\n";
+        std::cerr << "Downloading " << filename << " from " << url << "\n";
         std::cerr << "Note: model weights are governed by the Breakbone Non-Commercial Model License (LICENSE-MODEL.md).\n";
     }
 
@@ -160,16 +157,16 @@ bool downloadModelFromHf(const std::string& repoId, const fs::path& destPath, bo
 
     if (!runInheritedProcess(cmd) || !fs::exists(tmpPath)) {
         fs::remove(tmpPath, ec);
-        error = "Failed to download weights from " + url +
-                " (pass --model /path/to/Breakbone-v2.bbm or --repo <owner/repo>)";
+        error = "Failed to download weights from " + url + " (pass --model /path/to/" + std::string(filename) +
+                " or --repo <owner/repo>)";
         return false;
     }
 
     const std::string gotHash = bb::sha256FileHex(tmpPath);
-    if (gotHash != bb::kBreakboneV2Sha256) {
+    if (gotHash != expectedSha) {
         fs::remove(tmpPath, ec);
-        error = "SHA-256 mismatch for downloaded weights (got " + gotHash + ", expected " +
-                std::string(bb::kBreakboneV2Sha256) + ")";
+        error = "SHA-256 mismatch for downloaded weights (got " + gotHash + ", expected " + std::string(expectedSha) +
+                ")";
         return false;
     }
 
@@ -204,6 +201,7 @@ bool writeEventsJson(const fs::path& path, const bb::DecompiledBreak& brk, doubl
     out << "  \"sample_rate\": " << brk.sampleRate << ",\n";
     out << "  \"num_samples\": " << brk.numSamples << ",\n";
     out << "  \"duration_sec\": " << (static_cast<double>(brk.numSamples) / static_cast<double>(brk.sampleRate)) << ",\n";
+    out << "  \"stem_count\": " << brk.activeStemCount << ",\n";
     out << "  \"bpm\": " << std::setprecision(2) << bpm << ",\n";
     out << "  \"events\": [\n";
     for (std::size_t i = 0; i < brk.events.size(); ++i) {
@@ -225,22 +223,24 @@ bool writeEventsJson(const fs::path& path, const bb::DecompiledBreak& brk, doubl
 void printUsage() {
     std::cout
         << "breakbone " << BREAKBONE_CLI_VERSION
-        << " — Neural 6-stem drum decompiler & MIDI extractor (Human Being Audio)\n\n"
+        << " — Neural 8-stem De-Mix drum decompiler & 9-class MIDI extractor (Human Being Audio)\n\n"
         << "Usage:\n"
         << "  breakbone <input.wav...> [options]\n"
         << "  breakbone --download [--repo <owner/repo>]\n\n"
-        << "Outputs (phase-coherent, unity-null < -125 dB):\n"
-        << "  01_Kick.wav  02_Main_Snare.wav  03_Ghost_Snare.wav\n"
-        << "  04_Hats.wav  05_Ride_Perc.wav   06_Room.wav  +  Groove.mid\n\n"
+        << "Outputs (v3 8-stem phase-coherent, unity-null < -125 dB):\n"
+        << "  01_Kick.wav        02_Main_Snare.wav  03_Ghost_Snare.wav  04_Hats.wav\n"
+        << "  05_Ride_Crash.wav  06_Toms.wav        07_Clap_Perc.wav    08_Room.wav  +  Groove.mid\n\n"
         << "Options:\n"
         << "  -o, --output <dir>      Output directory (default: <input>_stems/ beside input)\n"
-        << "  -m, --model <path>      Path to Breakbone-v2.bbm (default: $BREAKBONE_MODEL or cache)\n"
+        << "  -m, --model <path>      Path to Breakbone-v3.bbm or legacy Breakbone-v2.bbm\n"
         << "      --repo <owner/repo> Hugging Face model repo (default: $BREAKBONE_HF_REPO or " << kDefaultHfRepo
         << ")\n"
-        << "      --download          Download & SHA-256 verify Breakbone-v2.bbm to cache and exit\n"
+        << "      --download          Download & SHA-256 verify Breakbone-v3.bbm to cache and exit\n"
         << "      --force             With --download, overwrite any existing cached model file\n"
         << "      --format <fmt>      WAV output format: float32 (default) | pcm24 | pcm16\n"
-        << "      --stems <list>      Comma-separated subset: kick,snare,ghost,hats,ride,room\n"
+        << "      --stems <list>      Subset: kick,snare,ghost,hats,ride,toms,clap,room,all\n"
+        << "      --fold-6            Fold 8 stems additively into legacy 6-stem layout (05_Ride_Perc)\n"
+        << "      --no-kit-fp         Disable Pass-1 Global Kit Fingerprint pooling on >5.5 s tracks\n"
         << "      --no-midi           Skip writing Groove.mid\n"
         << "      --json              Also write events.json with timestamps, classes, velocities\n"
         << "      --bpm <float>       Override MIDI tempo BPM (default: auto-estimated)\n"
@@ -268,7 +268,9 @@ bool parseStemMask(std::string_view spec, std::array<bool, bb::kStemCount>& mask
                 for (int s = 0; s < bb::kStemCount; ++s) {
                     if (token == bb::kStemCliKeys[static_cast<std::size_t>(s)] ||
                         (s == 1 && token == "main_snare") || (s == 2 && token == "ghost_snare") ||
-                        (s == 4 && (token == "ride_perc" || token == "perc" || token == "toms"))) {
+                        (s == 4 && (token == "ride_crash" || token == "ride_perc")) ||
+                        (s == 5 && token == "tom") ||
+                        (s == 6 && (token == "clap_perc" || token == "perc" || token == "rim"))) {
                         mask[static_cast<std::size_t>(s)] = true;
                         matched = true;
                         break;
@@ -276,7 +278,7 @@ bool parseStemMask(std::string_view spec, std::array<bool, bb::kStemCount>& mask
                 }
             }
             if (!matched) {
-                error = "Unknown stem key '" + token + "' (valid: kick,snare,ghost,hats,ride,room)";
+                error = "Unknown stem key '" + token + "' (valid: kick,snare,ghost,hats,ride,toms,clap,room,all)";
                 return false;
             }
         }
@@ -285,7 +287,7 @@ bool parseStemMask(std::string_view spec, std::array<bool, bb::kStemCount>& mask
         pos = comma + 1;
     }
     if (!std::any_of(mask.begin(), mask.end(), [](bool v) { return v; })) {
-        error = "--stems requires at least one stem key (valid: kick,snare,ghost,hats,ride,room,all)";
+        error = "--stems requires at least one stem key (valid: kick,snare,ghost,hats,ride,toms,clap,room,all)";
         return false;
     }
     return true;
@@ -334,6 +336,8 @@ int main(int argc, char** argv) {
     bb::WavFormat wavFormat = bb::WavFormat::float32;
     std::array<bool, bb::kStemCount> stemMask;
     stemMask.fill(true);
+    bool foldTo6 = false;
+    bool useGlobalKitFp = true;
     bool writeMidi = true;
     bool writeJson = false;
     bool downloadOnly = false;
@@ -387,6 +391,10 @@ int main(int argc, char** argv) {
                 std::cerr << "Error: " << err << "\n";
                 return 2;
             }
+        } else if (arg == "--fold-6") {
+            foldTo6 = true;
+        } else if (arg == "--no-kit-fp") {
+            useGlobalKitFp = false;
         } else if (arg == "--no-midi") {
             writeMidi = false;
         } else if (arg == "--json") {
@@ -415,22 +423,22 @@ int main(int argc, char** argv) {
         }
     }
 
-    // Resolve model path: --model > $BREAKBONE_MODEL > cache (auto-download if absent).
+    // Resolve model path: --model > $BREAKBONE_MODEL > cache/Breakbone-v3.bbm (auto-download if absent).
     if (modelPath.empty()) {
         if (const std::string envModel = getEnvStr("BREAKBONE_MODEL"); !envModel.empty())
             modelPath = envModel;
         else
-            modelPath = defaultCacheDir() / std::string(bb::kBreakboneV2Filename);
+            modelPath = defaultCacheDir() / std::string(bb::kBreakboneV3Filename);
     }
 
     if (downloadOnly) {
-        if (!forceDownload && fs::exists(modelPath) && bb::sha256FileHex(modelPath) == bb::kBreakboneV2Sha256) {
+        if (!forceDownload && fs::exists(modelPath) && bb::sha256FileHex(modelPath) == bb::kBreakboneV3Sha256) {
             if (!quiet)
                 std::cout << "Model already cached and verified: " << modelPath.string() << "\n";
             return 0;
         }
         std::string dlErr;
-        if (!downloadModelFromHf(hfRepo, modelPath, quiet, dlErr)) {
+        if (!downloadModelFromHf(hfRepo, bb::kBreakboneV3Filename, bb::kBreakboneV3Sha256, modelPath, quiet, dlErr)) {
             std::cerr << "Error: " << dlErr << "\n";
             return 1;
         }
@@ -444,7 +452,7 @@ int main(int argc, char** argv) {
 
     if (!fs::exists(modelPath)) {
         std::string dlErr;
-        if (!downloadModelFromHf(hfRepo, modelPath, quiet, dlErr)) {
+        if (!downloadModelFromHf(hfRepo, bb::kBreakboneV3Filename, bb::kBreakboneV3Sha256, modelPath, quiet, dlErr)) {
             std::cerr << "Error: " << dlErr << "\n";
             return 1;
         }
@@ -457,14 +465,15 @@ int main(int argc, char** argv) {
         const double loadMs =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         if (!quiet)
-            std::cerr << "Loaded " << modelPath.filename().string() << " (" << std::fixed << std::setprecision(0)
-                      << loadMs << " ms)\n";
+            std::cerr << "Loaded " << modelPath.filename().string() << " (BBM" << weights->formatVersion() << ", "
+                      << weights->stemCount() << " stems, " << std::fixed << std::setprecision(0) << loadMs << " ms)\n";
     } catch (const std::exception& ex) {
         std::cerr << "Error loading model '" << modelPath.string() << "': " << ex.what() << "\n"
                   << "Hint: if the cached file is corrupted, re-download with: breakbone --download --force\n";
         return 1;
     }
 
+    const bool output6 = foldTo6 || (weights->stemCount() == bb::kLegacyStemCount);
     const bb::Decompiler decompiler(std::move(weights));
     const bool multiInput = inputs.size() > 1;
     int failures = 0;
@@ -503,9 +512,10 @@ int main(int argc, char** argv) {
 
         bb::DecompileOptions opts;
         opts.threads = threads;
+        opts.useGlobalKitFp = useGlobalKitFp;
         if (!quiet) {
             opts.progress = [](std::string_view stage, int done, int total) {
-                std::cerr << "\r  " << (stage == "transcribe" ? "Stage 1/2 Transcribe" : "Stage 2/2 Refine    ")
+                std::cerr << "\r  " << (stage == "transcribe" ? "Stage 1/2 Transcribe" : "Stage 2/2 De-Mix    ")
                           << "  " << done << "/" << total << (total == 1 ? " window " : " chunks ") << std::flush;
                 if (done == total)
                     std::cerr << "\n";
@@ -522,15 +532,35 @@ int main(int argc, char** argv) {
             continue;
         }
 
-        for (int s = 0; s < bb::kStemCount; ++s) {
-            if (!stemMask[static_cast<std::size_t>(s)])
-                continue;
-            const fs::path stemPath = targetDir / (std::string(bb::kStemFileSlugs[static_cast<std::size_t>(s)]) + ".wav");
-            const auto& L = result.stems[static_cast<std::size_t>(s * 2)];
-            const auto& R = result.stems[static_cast<std::size_t>(s * 2 + 1)];
-            if (!bb::writeWavFile(stemPath, L, R, result.sampleRate, wavFormat, ioErr)) {
-                std::cerr << "Error: " << ioErr << "\n";
-                ++failures;
+        if (output6) {
+            const auto stems6 = bb::foldStems8To6(result.stems);
+            const std::array<bool, bb::kLegacyStemCount> mask6{
+                stemMask[0], stemMask[1], stemMask[2], stemMask[3],
+                stemMask[4] || stemMask[5] || stemMask[6], stemMask[7]};
+            for (int s = 0; s < bb::kLegacyStemCount; ++s) {
+                if (!mask6[static_cast<std::size_t>(s)])
+                    continue;
+                const fs::path stemPath =
+                    targetDir / (std::string(bb::kLegacyStemFileSlugs[static_cast<std::size_t>(s)]) + ".wav");
+                const auto& L = stems6[static_cast<std::size_t>(s * 2)];
+                const auto& R = stems6[static_cast<std::size_t>(s * 2 + 1)];
+                if (!bb::writeWavFile(stemPath, L, R, result.sampleRate, wavFormat, ioErr)) {
+                    std::cerr << "Error: " << ioErr << "\n";
+                    ++failures;
+                }
+            }
+        } else {
+            for (int s = 0; s < bb::kStemCount; ++s) {
+                if (!stemMask[static_cast<std::size_t>(s)])
+                    continue;
+                const fs::path stemPath =
+                    targetDir / (std::string(bb::kStemFileSlugs[static_cast<std::size_t>(s)]) + ".wav");
+                const auto& L = result.stems[static_cast<std::size_t>(s * 2)];
+                const auto& R = result.stems[static_cast<std::size_t>(s * 2 + 1)];
+                if (!bb::writeWavFile(stemPath, L, R, result.sampleRate, wavFormat, ioErr)) {
+                    std::cerr << "Error: " << ioErr << "\n";
+                    ++failures;
+                }
             }
         }
 
@@ -552,8 +582,8 @@ int main(int argc, char** argv) {
         if (!quiet) {
             const double rtFactor = elapsedSec > 1.0e-6 ? audio.durationSec() / elapsedSec : 0.0;
             std::cerr << "  Done in " << std::fixed << std::setprecision(2) << elapsedSec << " s ("
-                      << std::setprecision(1) << rtFactor << "x realtime) · " << result.events.size()
-                      << " hits · ~" << std::setprecision(1) << midiBpm << " BPM";
+                      << std::setprecision(1) << rtFactor << "x realtime) · " << (output6 ? 6 : 8) << " stems · "
+                      << result.events.size() << " hits · ~" << std::setprecision(1) << midiBpm << " BPM";
             if (verifyNull) {
                 std::cerr << " · unity null " << std::setprecision(1) << bb::measureUnityNullDb(result) << " dB";
             }

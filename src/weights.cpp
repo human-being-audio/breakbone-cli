@@ -69,23 +69,60 @@ Weights::~Weights() = default;
 Weights::Weights(Weights&&) noexcept = default;
 Weights& Weights::operator=(Weights&&) noexcept = default;
 
-const std::array<float, kTranscribeClasses>& Weights::thresholds() const noexcept { return storage_->thresholds; }
+std::uint32_t Weights::formatVersion() const noexcept { return storage_->formatVersion; }
+std::uint32_t Weights::archId() const noexcept { return storage_->archId; }
+int Weights::stemCount() const noexcept { return storage_->stemCount; }
+int Weights::transcribeClassCount() const noexcept { return storage_->transcribeClasses; }
+bool Weights::hasGlobalKitFp() const noexcept { return storage_->useKitFp; }
+const std::vector<float>& Weights::thresholds() const noexcept { return storage_->thresholds; }
 
 std::shared_ptr<const Weights> Weights::loadFromBytes(std::span<const std::uint8_t> bytes) {
     static_assert(std::endian::native == std::endian::little);
     auto cur = bytes;
-    if (cur.size() < 4 + 8 + 32 || std::memcmp(cur.data(), "BBM1", 4) != 0)
-        throw std::invalid_argument("Invalid Breakbone weight header");
-    cur = cur.subspan(4);
-
-    const auto version = readPod<std::uint32_t>(cur);
-    const auto count = readPod<std::uint32_t>(cur);
-    if (version != 1 || count == 0 || count > 4096)
-        throw std::invalid_argument("Unsupported Breakbone weight version or tensor count");
+    if (cur.size() < 12)
+        throw std::invalid_argument("Truncated Breakbone weight header");
 
     auto storage = std::make_unique<Storage>();
-    for (int i = 0; i < kTranscribeClasses; ++i)
-        storage->thresholds[static_cast<std::size_t>(i)] = readPod<float>(cur);
+    std::uint32_t count = 0;
+
+    if (std::memcmp(cur.data(), "BBM2", 4) == 0) {
+        cur = cur.subspan(4);
+        const auto version = readPod<std::uint32_t>(cur);
+        const auto archId = readPod<std::uint32_t>(cur);
+        const auto stemCount = readPod<std::uint32_t>(cur);
+        const auto classCount = readPod<std::uint32_t>(cur);
+        const auto flags = readPod<std::uint32_t>(cur);
+        count = readPod<std::uint32_t>(cur);
+        if (version != 2 || (archId != 1 && archId != 2) || (stemCount != 6 && stemCount != 8) ||
+            (classCount != 8 && classCount != 10) || count == 0 || count > 8192)
+            throw std::invalid_argument("Unsupported BBM2 header metadata");
+
+        storage->formatVersion = version;
+        storage->archId = archId;
+        storage->stemCount = static_cast<int>(stemCount);
+        storage->transcribeClasses = static_cast<int>(classCount);
+        storage->useKitFp = (flags & 1u) != 0u;
+        storage->thresholds.resize(classCount);
+        for (std::uint32_t i = 0; i < classCount; ++i)
+            storage->thresholds[i] = readPod<float>(cur);
+    } else if (std::memcmp(cur.data(), "BBM1", 4) == 0) {
+        cur = cur.subspan(4);
+        const auto version = readPod<std::uint32_t>(cur);
+        count = readPod<std::uint32_t>(cur);
+        if (version != 1 || count == 0 || count > 4096)
+            throw std::invalid_argument("Unsupported BBM1 version or tensor count");
+
+        storage->formatVersion = 1;
+        storage->archId = 1;
+        storage->stemCount = kLegacyStemCount;
+        storage->transcribeClasses = 8;
+        storage->useKitFp = false;
+        storage->thresholds.resize(8);
+        for (int i = 0; i < 8; ++i)
+            storage->thresholds[static_cast<std::size_t>(i)] = readPod<float>(cur);
+    } else {
+        throw std::invalid_argument("Invalid Breakbone weight magic (expected BBM2 or BBM1)");
+    }
 
     storage->tensors.reserve(count);
     for (std::uint32_t ti = 0; ti < count; ++ti) {

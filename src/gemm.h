@@ -200,34 +200,97 @@ inline void groupNorm(float* data, const float* weight, const float* bias, int C
     }
 }
 
-inline void applyRopeInPlace(float* q, float* k, int seqLen, int headDim) noexcept {
-    const int half = headDim / 2;
-    std::vector<float> invFreq(static_cast<std::size_t>(half));
-    for (int d = 0; d < half; ++d)
-        invFreq[static_cast<std::size_t>(d)] =
-            1.0f / std::pow(10000.0f, static_cast<float>(d) / static_cast<float>(half));
-    for (int t = 0; t < seqLen; ++t) {
-        float* qt = q + static_cast<std::size_t>(t) * static_cast<std::size_t>(headDim);
-        float* kt = k + static_cast<std::size_t>(t) * static_cast<std::size_t>(headDim);
-        const float pos = static_cast<float>(t);
-        for (int d = 0; d < half; ++d) {
-            const float ang = pos * invFreq[static_cast<std::size_t>(d)];
-            const float cs = std::cos(ang);
-            const float sn = std::sin(ang);
-            const float q1 = qt[d], q2 = qt[d + half];
-            qt[d] = q1 * cs - q2 * sn;
-            qt[d + half] = q1 * sn + q2 * cs;
-            const float k1 = kt[d], k2 = kt[d + half];
-            kt[d] = k1 * cs - k2 * sn;
-            kt[d + half] = k1 * sn + k2 * cs;
+// Precomputed Rotary Positional Embedding table for Time, Frequency, or Stream axes (FIS-RoPE).
+struct RopeTable {
+    int seqLen = 0;
+    int half = 0;
+    std::vector<float> cosTbl;
+    std::vector<float> sinTbl;
+
+    static RopeTable make(int len, int headDim, float base = 10000.0f) {
+        RopeTable tbl;
+        tbl.seqLen = len;
+        tbl.half = headDim / 2;
+        tbl.cosTbl.resize(static_cast<std::size_t>(len * tbl.half));
+        tbl.sinTbl.resize(static_cast<std::size_t>(len * tbl.half));
+        std::vector<float> invFreq(static_cast<std::size_t>(tbl.half));
+        for (int d = 0; d < tbl.half; ++d)
+            invFreq[static_cast<std::size_t>(d)] =
+                1.0f / std::pow(base, static_cast<float>(d) / static_cast<float>(tbl.half));
+        for (int t = 0; t < len; ++t) {
+            const float pos = static_cast<float>(t);
+            float* cRow = tbl.cosTbl.data() + static_cast<std::size_t>(t * tbl.half);
+            float* sRow = tbl.sinTbl.data() + static_cast<std::size_t>(t * tbl.half);
+            for (int d = 0; d < tbl.half; ++d) {
+                const float ang = pos * invFreq[static_cast<std::size_t>(d)];
+                cRow[d] = std::cos(ang);
+                sRow[d] = std::sin(ang);
+            }
+        }
+        return tbl;
+    }
+
+    void apply(float* q, float* k, int headDim) const noexcept {
+        for (int t = 0; t < seqLen; ++t) {
+            float* qt = q + static_cast<std::size_t>(t * headDim);
+            float* kt = k + static_cast<std::size_t>(t * headDim);
+            const float* cs = cosTbl.data() + static_cast<std::size_t>(t * half);
+            const float* sn = sinTbl.data() + static_cast<std::size_t>(t * half);
+            for (int d = 0; d < half; ++d) {
+                const float c = cs[d], s = sn[d];
+                const float q1 = qt[d], q2 = qt[d + half];
+                qt[d] = q1 * c - q2 * s;
+                qt[d + half] = q1 * s + q2 * c;
+                const float k1 = kt[d], k2 = kt[d + half];
+                kt[d] = k1 * c - k2 * s;
+                kt[d + half] = k1 * s + k2 * c;
+            }
         }
     }
+};
+
+inline void applyRopeInPlace(float* q, float* k, int seqLen, int headDim, float base = 10000.0f) noexcept {
+    const RopeTable tbl = RopeTable::make(seqLen, headDim, base);
+    tbl.apply(q, k, headDim);
 }
 
 // Single-head scaled dot-product attention: Q, K, V are [L, Dh], out is [L, Dh], scratchS is [L * L].
 inline void attentionHead(const float* q, const float* k, const float* v, float* out, float* scratchS, int L,
                           int Dh) noexcept {
     const float scale = 1.0f / std::sqrt(static_cast<float>(Dh));
+    // Fast register/L1 path for short axes (S=8 cross-stem, Km=14 macro-band, K=28 band) avoids BLAS call overhead.
+    if (L <= 32) {
+        for (int i = 0; i < L; ++i) {
+            const float* qi = q + static_cast<std::size_t>(i * Dh);
+            float* row = scratchS + static_cast<std::size_t>(i * L);
+            float mx = -1.0e30f;
+            for (int j = 0; j < L; ++j) {
+                const float* kj = k + static_cast<std::size_t>(j * Dh);
+                float dot = 0.0f;
+                for (int d = 0; d < Dh; ++d)
+                    dot += qi[d] * kj[d];
+                const float val = dot * scale;
+                row[j] = val;
+                mx = std::max(mx, val);
+            }
+            float sum = 0.0f;
+            for (int j = 0; j < L; ++j) {
+                row[j] = std::exp(row[j] - mx);
+                sum += row[j];
+            }
+            const float inv = 1.0f / std::max(sum, 1.0e-12f);
+            float* oi = out + static_cast<std::size_t>(i * Dh);
+            std::fill_n(oi, Dh, 0.0f);
+            for (int j = 0; j < L; ++j) {
+                const float w = row[j] * inv;
+                const float* vj = v + static_cast<std::size_t>(j * Dh);
+                for (int d = 0; d < Dh; ++d)
+                    oi[d] += w * vj[d];
+            }
+        }
+        return;
+    }
+
     sgemm(false, true, L, L, Dh, scale, q, Dh, k, Dh, 0.0f, scratchS, L);
     for (int i = 0; i < L; ++i) {
         float* row = scratchS + static_cast<std::size_t>(i) * static_cast<std::size_t>(L);
@@ -246,9 +309,33 @@ inline void attentionHead(const float* q, const float* k, const float* v, float*
     sgemm(false, false, L, Dh, L, 1.0f, scratchS, L, v, Dh, 0.0f, out, Dh);
 }
 
+// Exact match to PyTorch F.interpolate(mode="linear", align_corners=False) along length axis for [L_in, stride] rows.
+inline void linearInterpolateRows(const float* in, int lIn, float* out, int lOut, int rowStride) noexcept {
+    if (lOut <= 0 || lIn <= 0)
+        return;
+    if (lIn == lOut) {
+        std::memcpy(out, in, static_cast<std::size_t>(lIn * rowStride) * sizeof(float));
+        return;
+    }
+    const double scale = static_cast<double>(lIn) / static_cast<double>(lOut);
+    for (int o = 0; o < lOut; ++o) {
+        double src = (static_cast<double>(o) + 0.5) * scale - 0.5;
+        src = std::clamp(src, 0.0, static_cast<double>(lIn - 1));
+        const int i0 = static_cast<int>(std::floor(src));
+        const int i1 = std::min(lIn - 1, i0 + 1);
+        const float w1 = static_cast<float>(src - static_cast<double>(i0));
+        const float w0 = 1.0f - w1;
+        const float* p0 = in + static_cast<std::size_t>(i0 * rowStride);
+        const float* p1 = in + static_cast<std::size_t>(i1 * rowStride);
+        float* dst = out + static_cast<std::size_t>(o * rowStride);
+        for (int d = 0; d < rowStride; ++d)
+            dst[d] = p0[d] * w0 + p1[d] * w1;
+    }
+}
+
 inline int workerCount() noexcept {
     const unsigned hw = std::thread::hardware_concurrency();
-    return static_cast<int>(std::clamp(hw == 0 ? 4u : hw, 1u, 6u));
+    return static_cast<int>(std::clamp(hw == 0 ? 4u : hw, 1u, 8u));
 }
 
 template <typename Fn> inline void parallelFor(int count, Fn&& fn) {

@@ -24,7 +24,12 @@ struct Tensor {
 };
 
 struct Weights::Storage {
-    std::array<float, kTranscribeClasses> thresholds{0.40f, 0.48f, 0.48f, 0.44f, 0.44f, 0.48f, 0.48f, 0.48f};
+    std::uint32_t formatVersion = 2;
+    std::uint32_t archId = 2;
+    int stemCount = kStemCount;
+    int transcribeClasses = kTranscribeClasses;
+    bool useKitFp = true;
+    std::vector<float> thresholds;
     std::unordered_map<std::string, Tensor> tensors;
 
     const Tensor& require(std::string_view name, std::initializer_list<std::uint32_t> expectedShape) const;

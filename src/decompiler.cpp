@@ -179,13 +179,14 @@ std::vector<Event> transcribe48kArbitrary(const Decompiler& decompiler, std::spa
     return merged;
 }
 
-// Parallel bounded-memory raised-cosine overlap-add Stage 3 separation preserving exact unity null.
-std::array<std::vector<float>, kStemCount * 2> refine48kArbitrary(const Decompiler& decompiler,
+// Parallel bounded-memory raised-cosine overlap-add Stage 2 separation preserving exact unity null.
+std::array<std::vector<float>, kStemCount * 2> refine48kArbitrary(const Decompiler& decompiler, const Weights& weights,
                                                                   std::span<const float> left,
                                                                   std::span<const float> right,
                                                                   std::span<const Event> events,
                                                                   const DecompileOptions& opts) {
     const int N = static_cast<int>(std::min(left.size(), right.size()));
+    const int primaryCls = (weights.archId() == 2) ? kDrumClassCount : 7;
     constexpr int kMaxSingle = static_cast<int>(5.5 * kModelSampleRate);
     constexpr int kChunk = 4 * kModelSampleRate;
     constexpr int kOverlap = static_cast<int>(0.75 * kModelSampleRate);
@@ -194,11 +195,63 @@ std::array<std::vector<float>, kStemCount * 2> refine48kArbitrary(const Decompil
         if (opts.progress)
             opts.progress("refine", 0, 1);
         const int T = N / kRefineHop + 1;
-        const auto cond = eventsToCondRoll(events, T, kRefineHop);
+        const auto cond = eventsToCondRoll(events, T, kRefineHop, primaryCls);
         auto stems = decompiler.refine48k(left, right, cond, T, opts.cancel);
         if (opts.progress && !stems[0].empty())
             opts.progress("refine", 1, 1);
         return stems;
+    }
+
+    // Optional Pass-1 Global Kit Fingerprint pooling across up to 5 representative track windows (v3-C)!
+    std::vector<float> globalFp;
+    if (opts.useGlobalKitFp && weights.hasGlobalKitFp() && weights.archId() == 2) {
+        constexpr int kNumSampleWins = 5;
+        std::array<std::array<float, kStemCount * kKitFpDim>, kNumSampleWins> fps{};
+        const double maxStart = std::max(0.0, static_cast<double>(N - kChunk));
+        const int fpWorkers = resolveThreads(opts.threads, kNumSampleWins);
+        std::atomic<int> fpNext{0};
+        auto fpWork = [&] {
+            while (true) {
+                if (opts.cancel != nullptr && opts.cancel->load(std::memory_order_relaxed))
+                    return;
+                const int wi = fpNext.fetch_add(1, std::memory_order_relaxed);
+                if (wi >= kNumSampleWins)
+                    return;
+                const int s0 = static_cast<int>(
+                    std::llround(maxStart * static_cast<double>(wi) / static_cast<double>(kNumSampleWins - 1)));
+                const int segN = std::min(kChunk, N - s0);
+                const float t0 = static_cast<float>(s0) / static_cast<float>(kModelSampleRate);
+                const float t1 = static_cast<float>(s0 + segN) / static_cast<float>(kModelSampleRate);
+                std::vector<Event> subEvents;
+                for (const auto& ev : events) {
+                    if (ev.timeSec >= t0 - 0.05f && ev.timeSec <= t1 + 0.05f) {
+                        Event sh = ev;
+                        sh.timeSec -= t0;
+                        subEvents.push_back(sh);
+                    }
+                }
+                const int T = segN / kRefineHop + 1;
+                const auto cond = eventsToCondRoll(subEvents, T, kRefineHop, primaryCls);
+                fps[static_cast<std::size_t>(wi)] = decompiler.extractKitFingerprint48k(
+                    left.subspan(static_cast<std::size_t>(s0), static_cast<std::size_t>(segN)),
+                    right.subspan(static_cast<std::size_t>(s0), static_cast<std::size_t>(segN)), cond, T, opts.cancel);
+            }
+        };
+        if (fpWorkers == 1) {
+            fpWork();
+        } else {
+            std::vector<std::thread> pool;
+            for (int t = 0; t < fpWorkers; ++t)
+                pool.emplace_back(fpWork);
+            for (auto& th : pool)
+                th.join();
+        }
+        if (opts.cancel != nullptr && opts.cancel->load(std::memory_order_relaxed))
+            return {};
+        globalFp.assign(kStemCount * kKitFpDim, 0.0f);
+        for (int wi = 0; wi < kNumSampleWins; ++wi)
+            for (std::size_t i = 0; i < globalFp.size(); ++i)
+                globalFp[i] += fps[static_cast<std::size_t>(wi)][i] * (1.0f / static_cast<float>(kNumSampleWins));
     }
 
     const int step = kChunk - kOverlap;
@@ -255,8 +308,8 @@ std::array<std::vector<float>, kStemCount * 2> refine48kArbitrary(const Decompil
             }
 
             const int T = kChunk / kRefineHop + 1;
-            const auto cond = eventsToCondRoll(subEvents, T, kRefineHop);
-            const auto chunkStems = decompiler.refine48k(segL, segR, cond, T, opts.cancel);
+            const auto cond = eventsToCondRoll(subEvents, T, kRefineHop, primaryCls);
+            const auto chunkStems = decompiler.refine48k(segL, segR, cond, T, opts.cancel, globalFp);
             if (chunkStems[0].empty()) {
                 failed.store(true, std::memory_order_relaxed);
                 return;
@@ -330,6 +383,30 @@ Decompiler::Decompiler(std::shared_ptr<const Weights> weights) : weights_(std::m
         throw std::invalid_argument("Decompiler requires non-null Weights");
 }
 
+std::array<std::vector<float>, kLegacyStemCount * 2> foldStems8To6(
+    const std::array<std::vector<float>, kStemCount * 2>& s8) {
+    std::array<std::vector<float>, kLegacyStemCount * 2> s6;
+    const std::size_t n = s8[0].size();
+    for (int i = 0; i < 4; ++i) {
+        s6[static_cast<std::size_t>(i * 2)] = s8[static_cast<std::size_t>(i * 2)];
+        s6[static_cast<std::size_t>(i * 2 + 1)] = s8[static_cast<std::size_t>(i * 2 + 1)];
+    }
+    // Stem 4 (Ride/Perc) = Ride/Crash (4) + Toms (5) + Clap/Perc (6).
+    for (int ch = 0; ch < 2; ++ch) {
+        auto& dst = s6[static_cast<std::size_t>(4 * 2 + ch)];
+        dst.resize(n);
+        const auto& a = s8[static_cast<std::size_t>(4 * 2 + ch)];
+        const auto& b = s8[static_cast<std::size_t>(5 * 2 + ch)];
+        const auto& c = s8[static_cast<std::size_t>(6 * 2 + ch)];
+        for (std::size_t i = 0; i < n; ++i)
+            dst[i] = a[i] + b[i] + c[i];
+    }
+    // Stem 5 (Room) = v3 Stem 7 (Room).
+    s6[10] = s8[14];
+    s6[11] = s8[15];
+    return s6;
+}
+
 void estimateTempo(int numSamples, int sampleRate, std::span<const Event> events, float& outBpm, int& outBars) {
     if (numSamples <= 0 || sampleRate <= 0) {
         outBpm = 120.0f;
@@ -338,7 +415,6 @@ void estimateTempo(int numSamples, int sampleRate, std::span<const Event> events
     }
     const double durSec = static_cast<double>(numSamples) / static_cast<double>(sampleRate);
 
-    // For short breaks (<= 20 s), match power-of-two bar counts cleanly.
     if (durSec <= 20.0) {
         int bestBars = 2;
         double bestBpm = 120.0;
@@ -363,7 +439,6 @@ void estimateTempo(int numSamples, int sampleRate, std::span<const Event> events
         return;
     }
 
-    // For longer drum tracks (> 20 s), estimate BPM from kick + main-snare inter-onset intervals.
     std::vector<double> anchors;
     anchors.reserve(events.size());
     for (const auto& ev : events) {
@@ -441,6 +516,7 @@ DecompiledBreak Decompiler::decompile(std::span<const float> left, std::span<con
 
     out.sampleRate = sampleRate;
     out.numSamples = nExt;
+    out.activeStemCount = weights_->stemCount();
     out.original[0].assign(left.begin(), left.begin() + nExt);
     out.original[1].assign(right.begin(), right.begin() + nExt);
 
@@ -453,7 +529,7 @@ DecompiledBreak Decompiler::decompile(std::span<const float> left, std::span<con
 
     estimateTempo(nExt, sampleRate, out.events, out.detectedBpm, out.detectedBars);
 
-    auto stems48 = refine48kArbitrary(*this, workL, workR, out.events, options);
+    auto stems48 = refine48kArbitrary(*this, *weights_, workL, workR, out.events, options);
     if (stems48[0].empty())
         return {};
 
@@ -465,7 +541,8 @@ DecompiledBreak Decompiler::decompile(std::span<const float> left, std::span<con
                 resampleSinc(stems48[static_cast<std::size_t>(sc)], kModelSampleRate, sampleRate, nExt);
         }
         // Mixture-consistent residual correction preserves exact unity null at any external sample rate.
-        constexpr float kInvStems = 1.0f / static_cast<float>(kStemCount);
+        const int activeMask = (out.activeStemCount == kLegacyStemCount) ? kLegacyStemCount : kStemCount;
+        const float invActive = 1.0f / static_cast<float>(activeMask);
         for (int ch = 0; ch < 2; ++ch) {
             const auto& orig = out.original[static_cast<std::size_t>(ch)];
             for (int i = 0; i < nExt; ++i) {
@@ -473,9 +550,12 @@ DecompiledBreak Decompiler::decompile(std::span<const float> left, std::span<con
                 float sum = 0.0f;
                 for (int s = 0; s < kStemCount; ++s)
                     sum += out.stems[static_cast<std::size_t>(s * 2 + ch)][u];
-                const float delta = (orig[u] - sum) * kInvStems;
-                for (int s = 0; s < kStemCount; ++s)
+                const float delta = (orig[u] - sum) * invActive;
+                for (int s = 0; s < kStemCount; ++s) {
+                    if (out.activeStemCount == kLegacyStemCount && (s == 5 || s == 6))
+                        continue;
                     out.stems[static_cast<std::size_t>(s * 2 + ch)][u] += delta;
+                }
             }
         }
     }

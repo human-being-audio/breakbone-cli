@@ -18,7 +18,6 @@ namespace {
 
 constexpr int kMelBins = 128;
 constexpr int kModelDim = 256;
-constexpr int kNumLayers = 5;
 constexpr int kNumHeads = 8;
 constexpr int kHeadDim = kModelDim / kNumHeads; // 32
 constexpr int kConvKernel = 15;
@@ -146,7 +145,6 @@ std::vector<float> resSeStage(const Weights::Storage& ws, const std::string& pfx
     ml::groupNorm(h2.data(), ws.require(pfx + ".gn2.weight", {uCout}).ptr(),
                   ws.require(pfx + ".gn2.bias", {uCout}).ptr(), cOut, sp, 8);
 
-    // Squeeze-and-excitation block.
     std::vector<float> avg(static_cast<std::size_t>(cOut));
     const double invSp = 1.0 / static_cast<double>(sp);
     for (int c = 0; c < cOut; ++c) {
@@ -171,7 +169,6 @@ std::vector<float> resSeStage(const Weights::Storage& ws, const std::string& pfx
             p[i] *= g;
     }
 
-    // Residual 1x1 skip.
     std::vector<float> skip(h2.size());
     conv2d1x1(in, cIn, hIn, T, ws.require(pfx + ".skip.weight", {uCout, uCin, 1, 1}).ptr(), cOut, 2, skip.data());
     for (std::size_t i = 0; i < h2.size(); ++i)
@@ -212,16 +209,114 @@ void runConformerFfn(const Weights::Storage& ws, const std::string& pfx, const f
                ws.require(pfx + ".fc2.bias", {kModelDim}).ptr(), out, T, kHidden, kModelDim);
 }
 
-std::vector<Event> decodeEvents(const float* probs, const float* offPred, const float* velPred, int T,
-                                const std::array<float, kTranscribeClasses>& thr) {
-    constexpr std::array<int, kTranscribeClasses> kRefractory{12, 12, 7, 7, 12, 9, 10, 7};
+// Native v3 9-class decoder matching `model_transcribe_v3.py::decode_events_v3` bit-for-bit!
+std::vector<Event> decodeEventsV3(const float* probs, const float* offPred, const float* velPred, int T,
+                                  const std::vector<float>& thr) {
+    constexpr std::array<int, kDrumClassCount> kRefractory{12, 12, 7, 11, 7, 14, 12, 12, 8};
+
+    std::vector<Event> raw;
+    for (int c = 0; c < kDrumClassCount; ++c) {
+        const float* p = probs + static_cast<std::size_t>(c * T);
+        const float* of = offPred + static_cast<std::size_t>(c * T);
+        const float* vl = velPred + static_cast<std::size_t>(c * T);
+        const float th = c < static_cast<int>(thr.size()) ? thr[static_cast<std::size_t>(c)] : 0.44f;
+        const int ref = kRefractory[static_cast<std::size_t>(c)];
+
+        std::vector<std::pair<float, int>> peaks;
+        for (int f = 1; f < T - 1; ++f) {
+            if (p[f] >= th && p[f] >= p[f - 1] && p[f] >= p[f + 1])
+                peaks.emplace_back(p[f], f);
+        }
+        std::stable_sort(peaks.begin(), peaks.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+
+        std::vector<int> kept;
+        for (const auto& [conf, f] : peaks) {
+            bool ok = true;
+            for (int kf : kept) {
+                if (std::abs(f - kf) < ref) {
+                    ok = false;
+                    break;
+                }
+            }
+            if (!ok)
+                continue;
+            kept.push_back(f);
+            const float tSec =
+                std::max(0.0f, (static_cast<float>(f) + of[f]) * static_cast<float>(kTranscribeHop) /
+                                   static_cast<float>(kModelSampleRate));
+            const float vel = std::clamp(vl[f], 0.05f, 1.0f);
+            raw.push_back(Event{tSec, static_cast<DrumClass>(c), vel, conf, false});
+        }
+    }
+
+    // Resolve rare simultaneous main_snare (1) + ghost_snare (2) within 15 ms -> keep stronger raw prob.
+    std::stable_sort(raw.begin(), raw.end(), [](const Event& a, const Event& b) { return a.timeSec < b.timeSec; });
+    std::vector<Event> cleaned;
+    cleaned.reserve(raw.size());
+    for (const auto& ev : raw) {
+        const int c = static_cast<int>(ev.cls);
+        if (c == 1 || c == 2) {
+            bool conflict = false;
+            for (int j = static_cast<int>(cleaned.size()) - 1; j >= 0; --j) {
+                const auto& old = cleaned[static_cast<std::size_t>(j)];
+                if (ev.timeSec - old.timeSec > 0.015f)
+                    break;
+                const int cj = static_cast<int>(old.cls);
+                if ((cj == 1 || cj == 2) && cj != c) {
+                    const int fCur = std::clamp(
+                        static_cast<int>(std::lround(static_cast<double>(ev.timeSec) * kModelSampleRate / kTranscribeHop)),
+                        0, T - 1);
+                    const int fOld = std::clamp(
+                        static_cast<int>(std::lround(static_cast<double>(old.timeSec) * kModelSampleRate / kTranscribeHop)),
+                        0, T - 1);
+                    if (probs[static_cast<std::size_t>(c * T + fCur)] > probs[static_cast<std::size_t>(cj * T + fOld)])
+                        cleaned[static_cast<std::size_t>(j)] = ev;
+                    conflict = true;
+                    break;
+                }
+            }
+            if (conflict)
+                continue;
+        }
+        cleaned.push_back(ev);
+    }
+    std::stable_sort(cleaned.begin(), cleaned.end(), [](const Event& a, const Event& b) { return a.timeSec < b.timeSec; });
+    return cleaned;
+}
+
+// Legacy BBM1 (v2 7-class + any_snare) decoder mapping cleanly onto v3 DrumClass enum.
+DrumClass mapV2ClassToV3(int v2Cls) noexcept {
+    switch (v2Cls) {
+    case 0:
+        return DrumClass::kick;
+    case 1:
+        return DrumClass::mainSnare;
+    case 2:
+        return DrumClass::ghostSnare;
+    case 3:
+        return DrumClass::hatClosed;
+    case 4:
+        return DrumClass::hatOpen;
+    case 5:
+        return DrumClass::rideCrash;
+    case 6:
+        return DrumClass::tom;
+    default:
+        return DrumClass::anySnare;
+    }
+}
+
+std::vector<Event> decodeEventsV2(const float* probs, const float* offPred, const float* velPred, int T,
+                                  const std::vector<float>& thr) {
+    constexpr std::array<int, 8> kRefractory{12, 12, 7, 7, 12, 9, 10, 7};
+    auto getThr = [&](int idx) { return idx < static_cast<int>(thr.size()) ? thr[static_cast<std::size_t>(idx)] : 0.46f; };
 
     std::vector<Event> events;
     auto pickChannel = [&](int c) {
         const float* p = probs + static_cast<std::size_t>(c * T);
         const float* of = offPred + static_cast<std::size_t>(c * T);
         const float* vl = velPred + static_cast<std::size_t>(c * T);
-        const float th = thr[static_cast<std::size_t>(c)];
+        const float th = getThr(c);
         std::vector<std::pair<float, int>> peaks;
         for (int f = 1; f < T - 1; ++f) {
             if (p[f] >= th && p[f] >= p[f - 1] && p[f] > p[f + 1])
@@ -248,14 +343,13 @@ std::vector<Event> decodeEvents(const float* probs, const float* offPred, const 
             const float tSec =
                 std::max(0.0f, (static_cast<float>(f) + of[f]) * static_cast<float>(kTranscribeHop) /
                                    static_cast<float>(kModelSampleRate));
-            events.push_back(Event{tSec, static_cast<DrumClass>(c), vl[f], conf, false});
+            events.push_back(Event{tSec, mapV2ClassToV3(c), vl[f], conf, false});
         }
     };
 
     for (int c : {0, 3, 4, 5, 6})
         pickChannel(c);
 
-    // Reconciled snare detection across main_snare (1), ghost_snare (2), and any_snare (7).
     std::vector<float> snScore(static_cast<std::size_t>(T));
     const float* pMainArr = probs + static_cast<std::size_t>(1 * T);
     const float* pGhostArr = probs + static_cast<std::size_t>(2 * T);
@@ -263,7 +357,7 @@ std::vector<Event> decodeEvents(const float* probs, const float* offPred, const 
     for (int f = 0; f < T; ++f)
         snScore[static_cast<std::size_t>(f)] = std::max(pAnyArr[f], std::max(pMainArr[f], pGhostArr[f]));
 
-    const float snThr = std::min({thr[1], thr[2], thr[7]});
+    const float snThr = std::min({getThr(1), getThr(2), getThr(7)});
     std::vector<std::pair<float, int>> peaks;
     for (int f = 1; f < T - 1; ++f) {
         const float cur = snScore[static_cast<std::size_t>(f)];
@@ -294,7 +388,7 @@ std::vector<Event> decodeEvents(const float* probs, const float* offPred, const 
             pMain = std::max(pMain, pMainArr[k]);
             pGhost = std::max(pGhost, pGhostArr[k]);
         }
-        if (pMain < thr[1] && pGhost < thr[2] && pAnyArr[f] < thr[7] + 0.08f)
+        if (pMain < getThr(1) && pGhost < getThr(2) && pAnyArr[f] < getThr(7) + 0.08f)
             continue;
         occupied[static_cast<std::size_t>(f)] = 1;
         const int cls = pMain >= pGhost ? 1 : 2;
@@ -303,7 +397,7 @@ std::vector<Event> decodeEvents(const float* probs, const float* offPred, const 
         const float vel = velPred[static_cast<std::size_t>(7 * T + f)];
         const float tSec = std::max(0.0f, (static_cast<float>(f) + off) * static_cast<float>(kTranscribeHop) /
                                               static_cast<float>(kModelSampleRate));
-        events.push_back(Event{tSec, static_cast<DrumClass>(cls), vel, conf, false});
+        events.push_back(Event{tSec, mapV2ClassToV3(cls), vel, conf, false});
     }
 
     std::sort(events.begin(), events.end(), [](const Event& a, const Event& b) { return a.timeSec < b.timeSec; });
@@ -316,12 +410,16 @@ TranscribeRaw Decompiler::transcribe48k(std::span<const float> left, std::span<c
                                         const std::atomic<bool>* cancel) const {
     const int n = static_cast<int>(std::min(left.size(), right.size()));
     const int targetT = n / kTranscribeHop;
+    const auto& ws = weights_->storage();
+    const int outClasses = ws.transcribeClasses; // 10 for v3 (BBM2), 8 for v2 (BBM1)
+    const int numLayers = (outClasses == 10) ? 6 : 5;
+
     TranscribeRaw raw;
+    raw.numClasses = outClasses;
     if (targetT <= 2)
         return raw;
     raw.frames = targetT;
 
-    const auto& ws = weights_->storage();
     const float invS2 = 0.70710678f;
     std::vector<float> mid(static_cast<std::size_t>(n));
     std::vector<float> side(static_cast<std::size_t>(n));
@@ -337,7 +435,6 @@ TranscribeRaw Decompiler::transcribe48k(std::span<const float> left, std::span<c
                   targetT, feats.data());
     logMelChannel(mid, 2048, ws.require("tr.frontend.win2048", {2048}), ws.require("tr.frontend.mel2048", {128, 1025}),
                   targetT, feats.data() + static_cast<std::size_t>(planeSize));
-    // Positive transient spectral flux on ch0 -> ch2.
     {
         const float* ch0 = feats.data();
         float* ch2 = feats.data() + static_cast<std::size_t>(2 * planeSize);
@@ -352,7 +449,6 @@ TranscribeRaw Decompiler::transcribe48k(std::span<const float> left, std::span<c
     logMelChannel(side, 1024, ws.require("tr.frontend.win1024", {1024}), ws.require("tr.frontend.mel1024", {128, 513}),
                   targetT, feats.data() + static_cast<std::size_t>(3 * planeSize));
 
-    // Per-channel normalization matching PyTorch unbiased std.
     for (int c = 0; c < 4; ++c) {
         float* p = feats.data() + static_cast<std::size_t>(c * planeSize);
         double mean = 0.0;
@@ -374,7 +470,6 @@ TranscribeRaw Decompiler::transcribe48k(std::span<const float> left, std::span<c
     if (cancel != nullptr && cancel->load(std::memory_order_relaxed))
         return raw;
 
-    // Conv2d stem_in: (4, 128, T) -> (32, 128, T).
     std::vector<float> h(static_cast<std::size_t>(32 * planeSize));
     conv2d3x3(feats.data(), 4, 128, targetT, ws.require("tr.stem_in.0.weight", {32, 4, 3, 3}).ptr(), 32, 1, h.data());
     ml::groupNorm(h.data(), ws.require("tr.stem_in.1.weight", {32}).ptr(), ws.require("tr.stem_in.1.bias", {32}).ptr(),
@@ -385,11 +480,10 @@ TranscribeRaw Decompiler::transcribe48k(std::span<const float> left, std::span<c
     h = resSeStage(ws, "tr.stage1", h.data(), 32, 48, 128, targetT);
     h = resSeStage(ws, "tr.stage2", h.data(), 48, 64, 64, targetT);
     h = resSeStage(ws, "tr.stage3", h.data(), 64, 96, 32, targetT);
-    h = resSeStage(ws, "tr.stage4", h.data(), 96, 128, 16, targetT); // (128, 8, T)
+    h = resSeStage(ws, "tr.stage4", h.data(), 96, 128, 16, targetT);
     if (cancel != nullptr && cancel->load(std::memory_order_relaxed))
         return raw;
 
-    // Reshape (128, 8, T) -> (T, 1024) and project to (T, 256).
     std::vector<float> flat(static_cast<std::size_t>(targetT * 1024));
     for (int f = 0; f < 1024; ++f) {
         const float* src = h.data() + static_cast<std::size_t>(f * targetT);
@@ -403,7 +497,7 @@ TranscribeRaw Decompiler::transcribe48k(std::span<const float> left, std::span<c
     ml::layerNorm(xTmp.data(), ws.require("tr.proj.1.weight", {kModelDim}).ptr(),
                   ws.require("tr.proj.1.bias", {kModelDim}).ptr(), x.data(), targetT, kModelDim);
 
-    // 5-layer Macaron Conformer with RoPE.
+    const ml::RopeTable rope = ml::RopeTable::make(targetT, kHeadDim, 10000.0f);
     std::vector<float> qkv(static_cast<std::size_t>(targetT * 3 * kModelDim));
     std::vector<float> attnOut(x.size());
     std::vector<float> convIn(x.size());
@@ -412,17 +506,15 @@ TranscribeRaw Decompiler::transcribe48k(std::span<const float> left, std::span<c
     std::vector<float> dwOut(x.size());
     std::vector<float> pw2Out(x.size());
 
-    for (int layer = 0; layer < kNumLayers; ++layer) {
+    for (int layer = 0; layer < numLayers; ++layer) {
         if (cancel != nullptr && cancel->load(std::memory_order_relaxed))
             return raw;
         const std::string bp = "tr.blocks." + std::to_string(layer);
 
-        // Half-step FFN 1.
         runConformerFfn(ws, bp + ".ff1", x.data(), xTmp.data(), targetT);
         for (std::size_t i = 0; i < x.size(); ++i)
             x[i] += 0.5f * xTmp[i];
 
-        // Multi-head RoPE Self-Attention.
         ml::layerNorm(x.data(), ws.require(bp + ".attn_ln.weight", {kModelDim}).ptr(),
                       ws.require(bp + ".attn_ln.bias", {kModelDim}).ptr(), xTmp.data(), targetT, kModelDim);
         ml::linear(xTmp.data(), ws.require(bp + ".attn.qkv.weight", {3 * kModelDim, kModelDim}).ptr(), nullptr,
@@ -443,7 +535,7 @@ TranscribeRaw Decompiler::transcribe48k(std::span<const float> left, std::span<c
                 std::memcpy(v.data() + static_cast<std::size_t>(t * kHeadDim), row + 2 * kModelDim + head * kHeadDim,
                             static_cast<std::size_t>(kHeadDim) * sizeof(float));
             }
-            ml::applyRopeInPlace(q.data(), k.data(), targetT, kHeadDim);
+            rope.apply(q.data(), k.data(), kHeadDim);
             ml::attentionHead(q.data(), k.data(), v.data(), o.data(), s.data(), targetT, kHeadDim);
             for (int t = 0; t < targetT; ++t) {
                 std::memcpy(attnOut.data() + static_cast<std::size_t>(t * kModelDim + head * kHeadDim),
@@ -456,7 +548,6 @@ TranscribeRaw Decompiler::transcribe48k(std::span<const float> left, std::span<c
         for (std::size_t i = 0; i < x.size(); ++i)
             x[i] += xTmp[i];
 
-        // Conformer Conv Module.
         ml::layerNorm(x.data(), ws.require(bp + ".conv.ln.weight", {kModelDim}).ptr(),
                       ws.require(bp + ".conv.ln.bias", {kModelDim}).ptr(), xTmp.data(), targetT, kModelDim);
         for (int t = 0; t < targetT; ++t) {
@@ -486,7 +577,6 @@ TranscribeRaw Decompiler::transcribe48k(std::span<const float> left, std::span<c
                 x[static_cast<std::size_t>(t * kModelDim + d)] += pw2Out[static_cast<std::size_t>(d * targetT + t)];
         }
 
-        // Half-step FFN 2 + out LayerNorm.
         runConformerFfn(ws, bp + ".ff2", x.data(), xTmp.data(), targetT);
         for (std::size_t i = 0; i < x.size(); ++i)
             x[i] += 0.5f * xTmp[i];
@@ -495,22 +585,22 @@ TranscribeRaw Decompiler::transcribe48k(std::span<const float> left, std::span<c
         x.swap(xTmp);
     }
 
-    // Transpose (T, 256) -> (256, T) for the 3 sharpening heads.
     std::vector<float> xt(x.size());
     for (int t = 0; t < targetT; ++t) {
         for (int d = 0; d < kModelDim; ++d)
             xt[static_cast<std::size_t>(d * targetT + t)] = x[static_cast<std::size_t>(t * kModelDim + d)];
     }
 
+    const auto uOutC = static_cast<std::uint32_t>(outClasses);
     auto runHead = [&](const std::string& pfx) {
         std::vector<float> h1(static_cast<std::size_t>(128 * targetT));
         conv1d(xt.data(), kModelDim, targetT, ws.require(pfx + ".0.weight", {128, kModelDim, 3}).ptr(),
                ws.require(pfx + ".0.bias", {128}).ptr(), 128, 3, h1.data());
         for (float& v : h1)
             v = ml::silu(v);
-        std::vector<float> out(static_cast<std::size_t>(kTranscribeClasses * targetT));
-        conv1d(h1.data(), 128, targetT, ws.require(pfx + ".2.weight", {kTranscribeClasses, 128, 1}).ptr(),
-               ws.require(pfx + ".2.bias", {kTranscribeClasses}).ptr(), kTranscribeClasses, 1, out.data());
+        std::vector<float> out(static_cast<std::size_t>(outClasses * targetT));
+        conv1d(h1.data(), 128, targetT, ws.require(pfx + ".2.weight", {uOutC, 128, 1}).ptr(),
+               ws.require(pfx + ".2.bias", {uOutC}).ptr(), outClasses, 1, out.data());
         return out;
     };
 
@@ -526,8 +616,11 @@ TranscribeRaw Decompiler::transcribe48k(std::span<const float> left, std::span<c
     for (float& v : raw.velPred)
         v = ml::sigmoid(v);
 
-    raw.events = decodeEvents(raw.onsetProbs.data(), raw.offsetPred.data(), raw.velPred.data(), targetT,
-                              weights_->thresholds());
+    raw.events = (outClasses == 10)
+                     ? decodeEventsV3(raw.onsetProbs.data(), raw.offsetPred.data(), raw.velPred.data(), targetT,
+                                      weights_->thresholds())
+                     : decodeEventsV2(raw.onsetProbs.data(), raw.offsetPred.data(), raw.velPred.data(), targetT,
+                                      weights_->thresholds());
     return raw;
 }
 

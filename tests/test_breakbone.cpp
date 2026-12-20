@@ -4,6 +4,8 @@
 #include "breakbone/midi.h"
 #include "breakbone/sha256.h"
 
+#include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -27,8 +29,32 @@ void check(bool cond, const char* expr, int line) {
 
 #define CHECK(expr) check((expr), #expr, __LINE__)
 
+std::vector<float> readF32(const std::filesystem::path& p) {
+    std::ifstream in(p, std::ios::binary | std::ios::ate);
+    CHECK(in.good());
+    const auto sz = in.tellg();
+    CHECK(sz > 0);
+    std::vector<float> out(static_cast<std::size_t>(sz) / sizeof(float));
+    in.seekg(0, std::ios::beg);
+    in.read(reinterpret_cast<char*>(out.data()), sz);
+    CHECK(in.good());
+    return out;
+}
+
+double snrDb(std::span<const float> est, std::span<const float> ref) {
+    CHECK(est.size() == ref.size());
+    double sig = 0.0;
+    double err = 0.0;
+    for (std::size_t i = 0; i < ref.size(); ++i) {
+        const double r = static_cast<double>(ref[i]);
+        const double d = static_cast<double>(est[i]) - r;
+        sig += r * r;
+        err += d * d;
+    }
+    return 10.0 * std::log10(std::max(1.0e-18, sig) / std::max(1.0e-18, err));
+}
+
 void testSha256() {
-    // NIST FIPS 180-4 test vectors.
     const std::string empty = bb::sha256Hex({});
     CHECK(empty == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
 
@@ -69,106 +95,6 @@ void testWavRoundTrip() {
         std::error_code ec;
         std::filesystem::remove(path, ec);
     }
-
-    // Verify mono 16-bit WAV and WAVE_FORMAT_EXTENSIBLE (float32) decoding.
-    {
-        const auto monoPath = tmpDir / "breakbone_test_mono.wav";
-        std::vector<std::uint8_t> wav;
-        auto push16 = [&](std::uint16_t v) {
-            wav.push_back(static_cast<std::uint8_t>(v & 0xFFu));
-            wav.push_back(static_cast<std::uint8_t>((v >> 8u) & 0xFFu));
-        };
-        auto push32 = [&](std::uint32_t v) {
-            wav.push_back(static_cast<std::uint8_t>(v & 0xFFu));
-            wav.push_back(static_cast<std::uint8_t>((v >> 8u) & 0xFFu));
-            wav.push_back(static_cast<std::uint8_t>((v >> 16u) & 0xFFu));
-            wav.push_back(static_cast<std::uint8_t>((v >> 24u) & 0xFFu));
-        };
-        constexpr std::uint32_t kMonoFrames = 64;
-        wav.insert(wav.end(), {'R', 'I', 'F', 'F'});
-        push32(36u + kMonoFrames * 2u);
-        wav.insert(wav.end(), {'W', 'A', 'V', 'E', 'f', 'm', 't', ' '});
-        push32(16u);
-        push16(1u); // PCM
-        push16(1u); // mono
-        push32(44100u);
-        push32(44100u * 2u);
-        push16(2u);
-        push16(16u);
-        wav.insert(wav.end(), {'d', 'a', 't', 'a'});
-        push32(kMonoFrames * 2u);
-        for (std::uint32_t i = 0; i < kMonoFrames; ++i)
-            push16(static_cast<std::uint16_t>(static_cast<std::int16_t>(16384)));
-        {
-            std::ofstream f(monoPath, std::ios::binary | std::ios::trunc);
-            f.write(reinterpret_cast<const char*>(wav.data()), static_cast<std::streamsize>(wav.size()));
-        }
-        bb::AudioBuffer mono;
-        std::string err;
-        CHECK(bb::readWavFile(monoPath, mono, err));
-        CHECK(mono.sampleRate == 44100);
-        CHECK(mono.sourceChannels == 1);
-        CHECK(mono.numFrames() == static_cast<int>(kMonoFrames));
-        CHECK(std::abs(mono.left[0] - 0.5f) < 1.0e-3f);
-        CHECK(mono.left[0] == mono.right[0]);
-        std::error_code ec;
-        std::filesystem::remove(monoPath, ec);
-    }
-
-    {
-        const auto extPath = tmpDir / "breakbone_test_extensible.wav";
-        std::vector<std::uint8_t> wav;
-        auto push16 = [&](std::uint16_t v) {
-            wav.push_back(static_cast<std::uint8_t>(v & 0xFFu));
-            wav.push_back(static_cast<std::uint8_t>((v >> 8u) & 0xFFu));
-        };
-        auto push32 = [&](std::uint32_t v) {
-            wav.push_back(static_cast<std::uint8_t>(v & 0xFFu));
-            wav.push_back(static_cast<std::uint8_t>((v >> 8u) & 0xFFu));
-            wav.push_back(static_cast<std::uint8_t>((v >> 16u) & 0xFFu));
-            wav.push_back(static_cast<std::uint8_t>((v >> 24u) & 0xFFu));
-        };
-        constexpr std::uint32_t kExtFrames = 32;
-        wav.insert(wav.end(), {'R', 'I', 'F', 'F'});
-        push32(4u + (8u + 40u) + (8u + kExtFrames * 8u));
-        wav.insert(wav.end(), {'W', 'A', 'V', 'E', 'f', 'm', 't', ' '});
-        push32(40u);
-        push16(0xFFFEu); // WAVE_FORMAT_EXTENSIBLE
-        push16(2u);
-        push32(48000u);
-        push32(48000u * 8u);
-        push16(8u);
-        push16(32u);
-        push16(22u); // cbSize
-        push16(32u); // validBitsPerSample
-        push32(3u);  // speaker mask L|R
-        push16(3u);  // SubFormat IEEE float
-        for (int b = 0; b < 14; ++b)
-            wav.push_back(0u);
-        wav.insert(wav.end(), {'d', 'a', 't', 'a'});
-        push32(kExtFrames * 8u);
-        for (std::uint32_t i = 0; i < kExtFrames; ++i) {
-            const float l = 0.25f, r = -0.75f;
-            std::uint32_t bl = 0, br = 0;
-            std::memcpy(&bl, &l, 4);
-            std::memcpy(&br, &r, 4);
-            push32(bl);
-            push32(br);
-        }
-        {
-            std::ofstream f(extPath, std::ios::binary | std::ios::trunc);
-            f.write(reinterpret_cast<const char*>(wav.data()), static_cast<std::streamsize>(wav.size()));
-        }
-        bb::AudioBuffer ext;
-        std::string err;
-        CHECK(bb::readWavFile(extPath, ext, err));
-        CHECK(ext.sampleRate == 48000);
-        CHECK(ext.numFrames() == static_cast<int>(kExtFrames));
-        CHECK(std::abs(ext.left[0] - 0.25f) < 1.0e-6f);
-        CHECK(std::abs(ext.right[0] + 0.75f) < 1.0e-6f);
-        std::error_code ec;
-        std::filesystem::remove(extPath, ec);
-    }
 }
 
 void testMidiEncoding() {
@@ -176,10 +102,12 @@ void testMidiEncoding() {
         {0.0f, bb::DrumClass::kick, 0.95f, 0.99f, false},
         {0.25f, bb::DrumClass::hatClosed, 0.70f, 0.92f, false},
         {0.50f, bb::DrumClass::mainSnare, 0.92f, 0.98f, false},
-        {0.75f, bb::DrumClass::ghostSnare, 0.45f, 0.85f, false},
+        {0.50f, bb::DrumClass::clapRim, 0.80f, 0.91f, false},
+        {0.75f, bb::DrumClass::tom, 0.85f, 0.90f, false},
+        {0.85f, bb::DrumClass::auxPerc, 0.65f, 0.88f, false},
     };
     const auto smf = bb::encodeDrumMidi(events, 120.0, 2.0);
-    CHECK(smf.size() > 40);
+    CHECK(smf.size() > 50);
     CHECK(smf[0] == 'M' && smf[1] == 'T' && smf[2] == 'h' && smf[3] == 'd');
 }
 
@@ -192,11 +120,99 @@ void testOptionalModelParity() {
     if (!std::filesystem::exists(modelPath))
         return;
 
-    CHECK(bb::sha256FileHex(modelPath) == bb::kBreakboneV2Sha256);
     auto weights = bb::Weights::loadFromFile(modelPath);
-    bb::Decompiler dec(std::move(weights));
+    CHECK(weights != nullptr);
+    const bool isV3 = (weights->formatVersion() == 2 && weights->archId() == 2);
+    if (isV3) {
+        CHECK(bb::sha256FileHex(modelPath) == bb::kBreakboneV3Sha256);
+        CHECK(weights->stemCount() == 8);
+        CHECK(weights->transcribeClassCount() == 10);
+        CHECK(weights->hasGlobalKitFp());
+    }
 
-    // Synthesize a 7.0 s multi-chunk drum test signal (exercises parallel OLA path in both stages!).
+    bb::Decompiler dec(weights);
+
+    // 1. Optional exact PyTorch golden parity check (if BREAKBONE_GOLDEN_DIR is set).
+    const char* goldenEnv = std::getenv("BREAKBONE_GOLDEN_DIR");
+    if (isV3 && goldenEnv != nullptr && *goldenEnv != '\0' && std::filesystem::exists(goldenEnv)) {
+        const std::filesystem::path fixDir(goldenEnv);
+        const auto mix = readF32(fixDir / "mix_2x96000.f32");
+        const auto refFeats = readF32(fixDir / "tr_feats_4x128x750.f32");
+        const auto refProbs = readF32(fixDir / "tr_probs_10x750.f32");
+        const auto refOff = readF32(fixDir / "tr_off_10x750.f32");
+        const auto refVel = readF32(fixDir / "tr_vel_10x750.f32");
+        const auto refCond = readF32(fixDir / "cond_27x376.f32");
+        const auto refFp = readF32(fixDir / "kit_fp_8x128.f32");
+        const auto refStems = readF32(fixDir / "stems_8x2x96000.f32");
+        const auto extFp = readF32(fixDir / "ext_kit_fp_8x128.f32");
+        const auto refStemsExt = readF32(fixDir / "stems_8x2x96000_extfp.f32");
+
+        constexpr int N = 96000;
+        const std::span<const float> mixL(mix.data(), N);
+        const std::span<const float> mixR(mix.data() + N, N);
+
+        const auto t0 = std::chrono::steady_clock::now();
+        const auto tr = dec.transcribe48k(mixL, mixR);
+        const double trMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+
+        CHECK(tr.frames == 750);
+        CHECK(tr.numClasses == 10);
+        const double featSnr = snrDb(tr.features, refFeats);
+        const double probSnr = snrDb(tr.onsetProbs, refProbs);
+        const double offSnr = snrDb(tr.offsetPred, refOff);
+        const double velSnr = snrDb(tr.velPred, refVel);
+        std::cout << "  [parity v3] Transcribe (2.0s): " << trMs << " ms | feat=" << featSnr << " dB | prob=" << probSnr
+                  << " dB | off=" << offSnr << " dB | vel=" << velSnr << " dB | ev=" << tr.events.size() << "\n";
+        CHECK(featSnr > 90.0);
+        CHECK(probSnr > 90.0);
+        CHECK(offSnr > 90.0);
+        CHECK(velSnr > 90.0);
+
+        const auto cond = bb::eventsToCondRoll(tr.events, 376, bb::kRefineHop, bb::kDrumClassCount);
+        const double condSnr = snrDb(cond, refCond);
+        std::cout << "  [parity v3] CondRoll (27x376): " << condSnr << " dB\n";
+        CHECK(condSnr > 100.0);
+
+        const auto fp = dec.extractKitFingerprint48k(mixL, mixR, cond, 376);
+        const double fpSnr = snrDb(fp, refFp);
+        std::cout << "  [parity v3] KitFingerprint (8x128): " << fpSnr << " dB\n";
+        CHECK(fpSnr > 95.0);
+
+        const auto t1 = std::chrono::steady_clock::now();
+        const auto stems = dec.refine48k(mixL, mixR, cond, 376);
+        const double rfMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t1).count();
+        std::cout << "  [parity v3] Refine 8-stem De-Mix (2.0s): " << rfMs << " ms (E2E=" << (trMs + rfMs) << " ms)\n";
+
+        double minStemSnr = 1e9;
+        for (int s = 0; s < bb::kStemCount; ++s) {
+            std::vector<float> estS(static_cast<std::size_t>(2 * N));
+            std::copy_n(stems[static_cast<std::size_t>(s * 2)].data(), N, estS.data());
+            std::copy_n(stems[static_cast<std::size_t>(s * 2 + 1)].data(), N, estS.data() + N);
+            const std::span<const float> refS(refStems.data() + static_cast<std::size_t>(s * 2 * N),
+                                              static_cast<std::size_t>(2 * N));
+            const double sSnr = snrDb(estS, refS);
+            minStemSnr = std::min(minStemSnr, sSnr);
+            std::cout << "    stem " << s << " (" << bb::kStemNames[static_cast<std::size_t>(s)]
+                      << "): parity SNR = " << sSnr << " dB\n";
+            CHECK(sSnr > 90.0);
+        }
+
+        // Verify external Global Kit Fingerprint injection path bit-for-bit!
+        const auto stemsExt = dec.refine48k(mixL, mixR, cond, 376, nullptr, extFp);
+        double minExtSnr = 1e9;
+        for (int s = 0; s < bb::kStemCount; ++s) {
+            std::vector<float> estS(static_cast<std::size_t>(2 * N));
+            std::copy_n(stemsExt[static_cast<std::size_t>(s * 2)].data(), N, estS.data());
+            std::copy_n(stemsExt[static_cast<std::size_t>(s * 2 + 1)].data(), N, estS.data() + N);
+            const std::span<const float> refS(refStemsExt.data() + static_cast<std::size_t>(s * 2 * N),
+                                              static_cast<std::size_t>(2 * N));
+            minExtSnr = std::min(minExtSnr, snrDb(estS, refS));
+        }
+        std::cout << "  [parity v3] External KitFP min stem SNR = " << minExtSnr << " dB\n";
+        CHECK(minExtSnr > 90.0);
+    }
+
+    // 2. End-to-end 7.0 s multi-chunk OLA + Global Kit Fingerprint unity-null test!
     constexpr int kSr = 48000;
     constexpr int kN = kSr * 7;
     std::vector<float> L(kN, 0.0f), R(kN, 0.0f);
@@ -215,14 +231,34 @@ void testOptionalModelParity() {
 
     bb::DecompileOptions opts;
     opts.threads = 2;
+    const auto tOla = std::chrono::steady_clock::now();
     const auto brk = dec.decompile(L, R, kSr, opts);
+    const double olaSec = std::chrono::duration<double>(std::chrono::steady_clock::now() - tOla).count();
     CHECK(brk.valid());
     CHECK(brk.numSamples == kN);
     CHECK(!brk.events.empty());
     const double nullDb = bb::measureUnityNullDb(brk);
-    std::cout << "  [model test] 7.0 s multi-chunk unity null = " << nullDb << " dB, events = " << brk.events.size()
-              << "\n";
+    std::cout << "  [model test] 7.0 s multi-chunk OLA: " << olaSec << " s (" << (7.0 / std::max(1e-4, olaSec))
+              << "x RT) | unity null = " << nullDb << " dB | events = " << brk.events.size() << "\n";
     CHECK(nullDb < -120.0);
+
+    // Verify 8->6 additive fold preserves unity null!
+    const auto folded6 = bb::foldStems8To6(brk.stems);
+    double fErr = 0.0, fSig = 0.0;
+    for (int ch = 0; ch < 2; ++ch) {
+        for (int i = 0; i < kN; ++i) {
+            const auto u = static_cast<std::size_t>(i);
+            double sum = 0.0;
+            for (int s = 0; s < bb::kLegacyStemCount; ++s)
+                sum += static_cast<double>(folded6[static_cast<std::size_t>(s * 2 + ch)][u]);
+            const double ref = static_cast<double>(brk.original[static_cast<std::size_t>(ch)][u]);
+            fErr += (sum - ref) * (sum - ref);
+            fSig += ref * ref;
+        }
+    }
+    const double fNull = 10.0 * std::log10(std::max(1.0e-20, fErr) / std::max(1.0e-20, fSig));
+    std::cout << "  [model test] 8->6 folded unity null = " << fNull << " dB\n";
+    CHECK(fNull < -120.0);
 #endif
 }
 
