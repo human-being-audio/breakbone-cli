@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# 19-Stem Full-Track Pipeline: Meta DeFormer (12 stems) + Breakbone v3 CLI (8 drum sub-stems + 9-class MIDI).
+# 19-Stem Full-Track Pipeline: Meta DeFormer (12 stems) + Breakbone CLI (8 drum sub-stems + 9-class MIDI).
 #
 # Prerequisites:
 #   1. Clone & install DeFormer: https://github.com/facebookresearch/DeFormer (uses `pixi`)
@@ -47,7 +47,7 @@ if [ -z "$DRUMS_WAV" ] || [ ! -f "$DRUMS_WAV" ]; then
   exit 1
 fi
 
-echo "==> Step 2/2: Running Breakbone v3 on $DRUMS_WAV (8 phase-locked drum stems + 9-class MIDI)..."
+echo "==> Step 2/2: Running Breakbone on $DRUMS_WAV (8 phase-locked drum stems + 9-class MIDI)..."
 "$BREAKBONE_BIN" "$DRUMS_WAV" -o "$OUT_DIR/drums_8stem" --json --verify-null
 
 echo ""

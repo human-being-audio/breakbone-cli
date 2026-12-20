@@ -1,17 +1,17 @@
 # Breakbone CLI
 
-> **Status: In development** — preview CLI (`v0.2.0`) and `v3` 8-stem De-Mix weights while the full Breakbone DAW plugin is in development.
+> **Status: In development** — preview CLI (`v0.2.0`) and 8-stem De-Mix weights while the full Breakbone DAW plugin is in development.
 >
-> **Research Manuscript & Interactive Audio Demos:** [humanbeingaudio.com/research/breakbone](https://humanbeingaudio.com/research/breakbone) — AI-authored scientific monograph (sole developer **Sean Dearnaley** × Gemini Neon · Extra High Reasoning) with 48 kHz lossless CC0 stem comparisons, architecture equations, negative ablations, and compute ledger.
+> **Research Manuscript & Interactive Audio Demos:** [humanbeingaudio.com/research/breakbone](https://humanbeingaudio.com/research/breakbone) — AI-authored scientific monograph (sole developer **Sean Dearnaley** × Gemini Neon · Extra High Reasoning) with 48 kHz lossless CC0 8-stem comparisons, architecture equations, controlled ablations, and compute ledger.
 
 **Self-contained C++20 neural 8-stem De-Mix drum decompiler & 9-class MIDI extractor** by [Human Being Audio](https://humanbeingaudio.com) — no Python, PyTorch, or ONNX Runtime.
 
-Breakbone v3 takes any stereo drum recording — vintage breaks, full-length studio drum tracks, live kit recordings, or drum stems extracted by full-mix splitters like [Meta DeFormer](https://github.com/facebookresearch/DeFormer) — and decomposes it into **8 phase-coherent stereo stems** plus **9-class drum MIDI**, with exact **unity-null reconstruction (`< -125 dB`, `-138 dB` at native 48 kHz)**.
+Breakbone takes any stereo drum recording — vintage breaks, 174 BPM neurofunk loops, full-length studio drum tracks, live kit recordings, or drum stems extracted by full-mix splitters like [Meta DeFormer](https://github.com/facebookresearch/DeFormer) — and decomposes it into **8 phase-coherent stereo stems** plus **9-class drum MIDI**, with exact **unity-null reconstruction (`< -125 dB`, `-138 dB` at native 48 kHz)**.
 
 - **No ML runtime dependencies:** Pure C++20 inference (vendored single-header BSD `pocketfft`, Apple Accelerate BLAS on macOS, AVX2+FMA on x86-64). Builds in ~3 seconds with only CMake + a C++20 compiler.
-- **Weights fetched separately from Hugging Face:** On first run, `breakbone` downloads and SHA-256 verifies [`Breakbone-v3.bbm`](https://huggingface.co/seandearnaley/breakbone) (`23.8 MB`, `BBM2` mixed fp16/int8) from Hugging Face via `curl` into `~/.cache/breakbone/` (or runs fully offline with `--model /path/to/Breakbone-v3.bbm`; legacy 6-stem `Breakbone-v2.bbm` `BBM1` files also load seamlessly). WAV files are decoded natively; non-WAV inputs (`FLAC`, `AIFF`, `MP3`, `M4A`, `OGG`) optionally use `afconvert` (macOS) or `ffmpeg`.
+- **Weights fetched separately from Hugging Face:** On first run, `breakbone` downloads and SHA-256 verifies [`Breakbone-v3.bbm`](https://huggingface.co/seandearnaley/breakbone) (`23.83 MB`, `BBM2` mixed fp16/int8) from Hugging Face via `curl` into `~/.cache/breakbone/` (or runs fully offline with `--model /path/to/Breakbone-v3.bbm`). WAV files are decoded natively; non-WAV inputs (`FLAC`, `AIFF`, `MP3`, `M4A`, `OGG`) optionally use `afconvert` (macOS) or `ffmpeg`.
 - **Arbitrary track length + Global Kit Fingerprint:** Automatically runs Pass-1 track-level Global Kit Fingerprint pooling plus parallel multi-threaded `4.0 s` overlap-add windows (`0.75 s` raised-cosine crossfade) across full 3–10+ minute drum tracks with bounded memory (**`7.4× realtime` on Apple M4 Studio `-j 8`**, ~`7.5 s` for a 55 s stereo 48 kHz drum track; `1.16 s` for a 4.0 s break).
-- **Exact unity null + 6-stem backward fold:** Summing all 8 output stems reproduces the original input to `-138 dB` at native 48 kHz (`< -125 dB` across arbitrary sample rates). Pass `--fold-6` to collapse `Ride / Crash + Toms + Clap / Perc` additively into the legacy 6-stem layout with identical unity null.
+- **Exact unity null + optional 6-stem fold:** Summing all 8 output stems reproduces the original input to `-138 dB` at native 48 kHz (`< -125 dB` across arbitrary sample rates). Pass `--fold-6` to combine `Ride / Crash + Toms + Clap / Perc` additively into a compact 6-stem layout (`05_Ride_Perc.wav`) with identical unity null.
 
 ---
 
@@ -54,7 +54,7 @@ cmake --install build --prefix /usr/local
 
 ## Quickstart
 
-On first run, `breakbone` fetches and SHA-256 verifies [`Breakbone-v3.bbm`](https://huggingface.co/seandearnaley/breakbone) (`23.8 MB`) from Hugging Face into `~/.cache/breakbone/`, or you can point directly to a local file with `--model` / `$BREAKBONE_MODEL`.
+On first run, `breakbone` fetches and SHA-256 verifies [`Breakbone-v3.bbm`](https://huggingface.co/seandearnaley/breakbone) (`23.83 MB`) from Hugging Face into `~/.cache/breakbone/`, or you can point directly to a local file with `--model` / `$BREAKBONE_MODEL`.
 
 ```sh
 # Extract all 8 stems + Groove.mid from a break or full drum track
@@ -66,13 +66,13 @@ breakbone full_drum_track.wav -o ./stems --format pcm24 --json --verify-null
 # Extract only Kick + Main Snare + Toms + Clap/Perc using 6 threads
 breakbone drums.wav --stems kick,snare,toms,clap -j 6
 
-# Fold additively into legacy 6-stem layout (05_Ride_Perc.wav)
+# Fold additively into compact 6-stem layout (05_Ride_Perc.wav)
 breakbone drums.wav --fold-6
 
 # Batch extract multiple files (model loads once)
 breakbone track1.wav track2.flac track3.aiff -o ./batch_out
 
-# Point explicitly to local weights (offline mode; accepts BBM2 v3 or legacy BBM1 v2)
+# Point explicitly to local weights (offline mode)
 breakbone drums.wav --model /path/to/Breakbone-v3.bbm
 ```
 
@@ -82,13 +82,13 @@ Non-WAV formats (`FLAC`, `AIFF`, `MP3`, `M4A`, `OGG`) are decoded transparently 
 
 ```
 -o, --output <dir>      Output directory (default: <input>_stems/ beside input)
--m, --model <path>      Path to Breakbone-v3.bbm or legacy Breakbone-v2.bbm
+-m, --model <path>      Path to local Breakbone-v3.bbm weights
     --repo <owner/repo> Hugging Face repo for auto-download (default: $BREAKBONE_HF_REPO)
     --download          Download & SHA-256 verify Breakbone-v3.bbm to cache and exit
     --force             With --download, overwrite any existing cached model file
     --format <fmt>      Output WAV format: float32 (default) | pcm24 | pcm16
     --stems <list>      Subset: kick,snare,ghost,hats,ride,toms,clap,room,all
-    --fold-6            Fold 8 stems additively into legacy 6-stem layout (05_Ride_Perc)
+    --fold-6            Fold 8 stems additively into compact 6-stem layout (05_Ride_Perc)
     --no-kit-fp         Disable Pass-1 Global Kit Fingerprint pooling on >5.5 s tracks
     --no-midi           Skip writing Groove.mid
     --json              Also write events.json
@@ -100,7 +100,7 @@ Non-WAV formats (`FLAC`, `AIFF`, `MP3`, `M4A`, `OGG`) are decoded transparently 
 
 ---
 
-## 19-Stem Full-Song Pipeline (DeFormer + Breakbone v3)
+## 19-Stem Full-Song Pipeline (DeFormer + Breakbone)
 
 Breakbone is trained strictly on **drum tracks** (isolated kits, breaks, drum buses, or extracted drum stems — including synthetic upstream full-mix splitter cascade artifacts), not full mixes containing vocals, bass, or synths.
 
@@ -111,27 +111,27 @@ DEFORMER_DIR=/path/to/DeFormer ./scripts/deformer_19stem.sh /path/to/song.wav ./
 ```
 
 1. **DeFormer** splits the song into 12 instrument families (`drums`, `bass`, `vocals`, `piano`, `ac_guitar`, `e_guitar`, `wind`, `pitched_perc`, `keys`, `sitar`, `sfx`, `strings`).
-2. **Breakbone v3** shatters DeFormer's `drums.wav` into `01_Kick`–`08_Room` + `Groove.mid` at `-138 dB` unity null so all 19 stems stay sample-aligned.
+2. **Breakbone** shatters DeFormer's `drums.wav` into `01_Kick`–`08_Room` + `Groove.mid` at `-138 dB` unity null so all 19 stems stay sample-aligned.
 
 ---
 
 ## Architecture & Benchmarks (`Breakbone-v3.bbm`)
 
-Breakbone v3 is a two-stage clean-room neural cascade (`23.83 MB` `BBM2` mixed fp16/int8 bundle, trained on **313 strictly kit-disjoint, 100% commercially cleared `CC0 1.0` / `CC BY 4.0` / HBA kits**, including 4 live 16-channel multi-mic DrumGizmo acoustic kits):
+Breakbone is a two-stage clean-room neural cascade (`23.83 MB` `BBM2` mixed fp16/int8 bundle, `19.77M` params total, trained on **313 strictly kit-disjoint, 100% commercially cleared `CC0 1.0` / `CC BY 4.0` / HBA kits**, including 1,016 native 16-channel multi-mic DrumGizmo room-mic hits):
 
-1. **Stage 1 — `Breakbone-Transcribe v3`** (`10.21M` params): 6-layer Macaron Conformer operating at `2.67 ms` hop (`48 kHz`) predicting 9 drum hit classes (+ `any_snare`), sub-frame onset offsets, and strike velocities (`0.942` F1 @ 20 ms on held-out real human GMD drummers, `1.41 ms` median timing error).
-2. **Stage 2 — `Breakbone-Refine v3-C`** (`9.56M` params): Clean-room **8-Stem U-Net Bottleneck De-Mix Band-Split RoFormer + `FIS-RoPE`** (`28` drum-tuned subbands, `5.33 ms` full temporal resolution across 4 shared layers + skip fusion, `S=8` cross-stem Time → Band → Stem attention with Frequency-Instrument-Stream RoPE, optional Global Kit Fingerprint FiLM, and hard mixture-consistent complex masking).
+1. **Stage 1 — `Breakbone-Transcribe`** (`10.21M` params): 6-layer Macaron Conformer operating at `2.67 ms` hop (`48 kHz`) predicting 9 drum hit classes (+ `any_snare`), sub-frame onset offsets, and strike velocities (`0.9418` F1 @ 20 ms on held-out real human GMD drummers, `1.41 ms` median timing error; `0.46 ms` on R3 studio).
+2. **Stage 2 — `Breakbone-Refine`** (`9.56M` params): Clean-room **8-Stem U-Net Bottleneck De-Mix Band-Split RoFormer + `FIS-RoPE`** (`24` drum-tuned subbands, `5.33 ms` full temporal resolution across 4 shared layers + skip fusion, `S=8` cross-stem Time → Frequency → Stem attention with Frequency-Indexed Stereo RoPE, optional `8×128` Global Kit Fingerprint FiLM, and exact mixture-consistent complex masking).
 
 ### Zero-Oracle Unseen-Kit Benchmarks (Median SI-SDR, dB)
 
-| Benchmark (strictly unseen kits & drummers) | v2 Prod | **v3 Final** | Gain | Worst Null | Silent Leak |
-|---|---:|---:|---:|---:|---:|
-| **R1: Unseen Clean** (6-stem folded) | `+2.95` | **`+5.67`** | **`+2.72 dB`** | `-125.2 dB` | `-33.5 dB` |
-| **R2: Unseen 174 BPM Neuro** (6-stem folded) | `+3.65` | **`+6.75`** | **`+3.10 dB`** | `-124.5 dB` | `-38.9 dB` |
-| **R3: Unseen 10-Kit Zero-Shot Studio** (6-stem folded) | `+5.69` | **`+8.81`** (`K +12.7`, `MS +13.1`, `RP +11.5`) | **`+3.12 dB`** | `-124.6 dB` | `-41.2 dB` |
-| **R4: Unseen 60s/70s Vintage** (6-stem folded) | `+5.91` | **`+6.38`** (`MS +10.9`, `H +6.0`) | **`+0.47 dB`** | `-124.9 dB` | `-25.0 dB` |
-| **R6: Native 8-Stem Studio + Mono-Vintage** (`Avg8`) | — | **`+5.70`** (`K +10.5`, `MS +9.4`, `RC +9.3`, `T +5.4`, `CP +3.3`) | **8 stems** | `-125.6 dB` | **`-47.9 dB`** |
-| **R5: 32 s Multi-Section Full-Track OLA** (`Avg8`) | — | **`+3.70`** (`K +10.3`, `T +6.4`, `MS +5.0`) | **long-form** | `-125.9 dB` | — |
+| Benchmark (strictly unseen kits & drummers) | Avg SI-SDR | Per-Stem Highlights | Worst Null | Silent Leak |
+|---|---:|---|---:|---:|
+| **R1: Unseen Clean** (6-stem folded) | **`+5.67 dB`** | `MS +11.8`, `K +8.5`, `H +7.2`, `GH +6.0`, `RT +5.9` | `-125.2 dB` | `-33.5 dB` |
+| **R2: Unseen 174 BPM Neuro** (6-stem folded) | **`+6.75 dB`** | `K +10.9`, `MS +10.8`, `GH +7.1`, `RT +4.4`, `H +4.3` | `-124.5 dB` | `-38.9 dB` |
+| **R3: Unseen 10-Kit Zero-Shot Studio** (6-stem folded) | **`+8.81 dB`** | `MS +13.1`, `K +12.7`, `RT +11.5`, `GH +7.9`, `H +6.7`, `Rm +0.9` | `-124.6 dB` | `-41.2 dB` |
+| **R4: Unseen 60s/70s Vintage** (6-stem folded) | **`+6.38 dB`** | `MS +10.9`, `K +7.9`, `GH +7.0`, `H +6.0`, `RT +5.1`, `Rm +1.4` | `-124.9 dB` | `-25.0 dB` |
+| **R6: Native 8-Stem Studio + Vintage** (`Avg8`) | **`+5.70 dB`** | `K +10.5`, `MS +9.4`, `RC +9.3`, `GH +5.5`, `T +5.4`, `CP +3.3`, `H +2.1`, `Rm +0.1` | `-125.6 dB` | **`-47.9 dB`** |
+| **R5: 32 s Multi-Section Long-Form OLA** (`Avg8`) | **`+3.70 dB`** | `K +10.3`, `T +6.4`, `MS +5.0`, `CP +3.2`, `H +2.5`, `RC +2.4` (`breakdown +1.79`) | `-125.9 dB` | — |
 
 ---
 
@@ -144,4 +144,4 @@ This CLI provides offline stem & MIDI extraction. The full real-time **Breakbone
 ## Licensing
 
 - **CLI & Inference Source Code:** Licensed under the **Apache License 2.0** ([LICENSE](LICENSE)). Vendored `pocketfft` is BSD-3-Clause ([third_party/pocketfft/LICENSE.md](third_party/pocketfft/LICENSE.md)).
-- **Pre-trained Model Weights ([`Breakbone-v3.bbm`](https://huggingface.co/seandearnaley/breakbone) & `Breakbone-v2.bbm`):** Licensed separately under the **Human Being Audio Breakbone Non-Commercial Model License v1.0** ([LICENSE-MODEL.md](LICENSE-MODEL.md)) — free for personal and research use; commercial embedding, hosted APIs, and model distillation require a commercial license from [humanbeingaudio.com](https://humanbeingaudio.com).
+- **Pre-trained Model Weights ([`Breakbone-v3.bbm`](https://huggingface.co/seandearnaley/breakbone)):** Licensed separately under the **Human Being Audio Breakbone Non-Commercial Model License v1.0** ([LICENSE-MODEL.md](LICENSE-MODEL.md)) — free for personal and research use; commercial embedding, hosted APIs, and model distillation require a commercial license from [humanbeingaudio.com](https://humanbeingaudio.com).

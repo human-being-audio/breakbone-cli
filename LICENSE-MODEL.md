@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Human Being Audio. All rights reserved.
 
-This license governs the pre-trained neural model weights for **Breakbone** (including `Breakbone-v2.bbm` and any checkpoints, quantized variants, or derivative weights distributed by Human Being Audio under this license, collectively the **"Model"**). It is separate from the Apache-2.0 source code license governing `breakbone-cli`.
+This license governs the pre-trained neural model weights for **Breakbone** (including `Breakbone-v3.bbm` and any checkpoints, quantized variants, or derivative weights distributed by Human Being Audio under this license, collectively the **"Model"**). It is separate from the Apache-2.0 source code license governing `breakbone-cli`.
 
 ## 1. Permitted Non-Commercial Use
 Subject to the conditions below, Human Being Audio grants you a non-exclusive, worldwide, non-transferable, revocable, royalty-free license to download, run, evaluate, and study the Model solely for **Non-Commercial Purposes**, including:
