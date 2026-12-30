@@ -33,6 +33,10 @@ jobs:
           fi
           "$BIN" --help
           "$BIN" --version
-          ! "$BIN" --stems "" dummy.wav
-          ! "$BIN" --bpm -5 dummy.wav
-          ! "$BIN" -j 0 dummy.wav
+          for args in "--stems ," "--bpm -5" "-j 0"; do
+            # shellcheck disable=SC2086
+            if "$BIN" $args dummy.wav; then
+              echo "::error::Expected '$args' to be rejected"
+              exit 1
+            fi
+          done
