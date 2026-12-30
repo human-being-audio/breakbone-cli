@@ -73,7 +73,7 @@ jobs:
         run: |
           dir="breakbone-$TARGET"
           mkdir -p "$dir" dist
-          cp README.md LICENSE LICENSE-MODEL.md "$dir/"
+          cp README.md LICENSE NOTICE LICENSE-MODEL.md "$dir/"
           cp third_party/pocketfft/LICENSE.md "$dir/LICENSE-pocketfft.md"
           if [ "$RUNNER_OS" = Windows ]; then
             cp build/Release/breakbone.exe "$dir/"

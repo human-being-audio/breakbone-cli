@@ -1,0 +1,10 @@
+Breakbone CLI
+Copyright 2026 Human Being Audio
+
+The Apache License 2.0 in LICENSE applies only to the source code in this
+repository. The pre-trained neural model weights (including Breakbone-v3.bbm)
+are distributed separately under the Human Being Audio Breakbone Model License
+v1.1. See LICENSE-MODEL.md.
+
+This product includes pocketfft, which is distributed under the BSD 3-Clause
+License.
