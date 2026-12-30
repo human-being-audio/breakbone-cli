@@ -31,7 +31,7 @@ extern char** environ;
 #endif
 
 #ifndef BREAKBONE_CLI_VERSION
-#define BREAKBONE_CLI_VERSION "0.2.1"
+#define BREAKBONE_CLI_VERSION "0.2.2"
 #endif
 
 namespace {
