@@ -25,7 +25,7 @@ Breakbone takes breaks, loops, live kits and full drum tracks and separates them
 - **Any length.** Long tracks are processed in overlapping windows, with a kit fingerprint that keeps the separation consistent from start to finish.
 
 > [!NOTE]
-> Breakbone CLI is a preview (`v0.2.1`) while the [Breakbone DAW plugin](#the-breakbone-plugin) is in development.
+> Breakbone CLI is a preview (`v0.2.2`) while the [Breakbone DAW plugin](#the-breakbone-plugin) is in development.
 
 ## Install
 
