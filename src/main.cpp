@@ -142,7 +142,7 @@ bool downloadModelFromHf(const std::string& repoId, std::string_view filename, s
     const std::string url = "https://huggingface.co/" + repoId + "/resolve/main/" + std::string(filename);
     if (!quiet) {
         std::cerr << "Downloading " << filename << " from " << url << "\n";
-        std::cerr << "Note: model weights are governed by the Breakbone Non-Commercial Model License (LICENSE-MODEL.md).\n";
+        std::cerr << "Note: you can use your stems and MIDI commercially. The model itself is governed by the Breakbone Model License (LICENSE-MODEL.md).\n";
     }
 
     std::vector<std::string> cmd{"curl", "-fL", "--retry", "3", "-o", tmpPath.string()};

@@ -10,7 +10,7 @@
 [![CI](https://github.com/human-being-audio/breakbone-cli/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/human-being-audio/breakbone-cli/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/human-being-audio/breakbone-cli?label=release&color=ed8152)](https://github.com/human-being-audio/breakbone-cli/releases/latest)
 [![Code: Apache 2.0](https://img.shields.io/badge/code-Apache_2.0-5fc79a)](LICENSE)
-[![Weights: non-commercial](https://img.shields.io/badge/weights-non--commercial-8296d6)](LICENSE-MODEL.md)
+[![Your stems: commercial use OK](https://img.shields.io/badge/your_stems-commercial_use_OK-8296d6)](#license)
 
 [Install](#install) · [Quickstart](#quickstart) · [Full songs](#split-a-full-song-into-19-stems) · [Benchmarks](#architecture-and-benchmarks) · [Research and audio demos](https://humanbeingaudio.com/research/breakbone)
 
@@ -229,5 +229,7 @@ Bug reports and pull requests are welcome. For a separation problem, [open an is
 
 ## License
 
+**You can use the stems and MIDI you make in anything, including music you sell.** No royalty or credit is needed. You still need the rights to the recording you started from.
+
 - **Code:** [Apache License 2.0](LICENSE). The vendored `pocketfft` is [BSD-3-Clause](third_party/pocketfft/LICENSE.md).
-- **Model weights:** [Breakbone Non-Commercial Model License](LICENSE-MODEL.md). Free for personal and research use. Commercial embedding, hosted APIs and model distillation need a license from [Human Being Audio](https://humanbeingaudio.com).
+- **Model weights:** [Breakbone Model License](LICENSE-MODEL.md). Free to run for music production, personal use and research. Putting the model in a commercial product, offering it as a paid or hosted separation service, or training a competing model needs a license from [Human Being Audio](https://humanbeingaudio.com).
