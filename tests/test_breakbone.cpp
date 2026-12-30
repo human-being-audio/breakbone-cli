@@ -126,6 +126,51 @@ void testOutputDirs() {
     CHECK((bb::planOutputDirs({"a.wav", "a.flac", "a_2.wav"}, "out") == Paths{"out/a", "out/a_2", "out/a_2_2"}));
 }
 
+std::vector<float> noise(int n, float amplitude) {
+    std::vector<float> out(static_cast<std::size_t>(n));
+    std::uint32_t state = 1;
+    for (float& v : out) {
+        state = state * 1664525u + 1013904223u;
+        v = amplitude * (static_cast<float>(state >> 8) / 8388608.0f - 1.0f);
+    }
+    return out;
+}
+
+void testRemovePhantomEvents() {
+    constexpr int kSr = 48000;
+    const auto survivors = [](std::vector<float> audio, std::vector<float> times) {
+        std::vector<bb::Event> events;
+        for (const float t : times)
+            events.push_back(bb::Event{t, bb::DrumClass::kick, 0.5f, 0.5f, false});
+        bb::removePhantomEvents(events, audio, audio, kSr);
+        std::vector<float> kept;
+        for (const auto& e : events)
+            kept.push_back(e.timeSec);
+        return kept;
+    };
+    const auto addTick = [](std::vector<float>& audio, float timeSec, float amplitude) {
+        const auto start = static_cast<std::size_t>(timeSec * kSr);
+        for (std::size_t i = 0; i < 960 && start + i < audio.size(); ++i)
+            audio[start + i] += amplitude * std::exp(-static_cast<float>(i) / 240.0f) * (i % 2 == 0 ? 1.0f : -1.0f);
+    };
+
+    // Residue at about -68 dBFS: hits in the steady part go, a faint but real tick stays.
+    auto residue = noise(kSr, 0.0007f);
+    addTick(residue, 0.5f, 0.004f);
+    CHECK((survivors(residue, {0.2f, 0.5f, 0.8f}) == std::vector<float>{0.5f}));
+
+    // A quiet recording keeps its hits; digital silence has none.
+    std::vector<float> quiet(kSr, 0.0f);
+    addTick(quiet, 0.3f, 0.0005f);
+    CHECK((survivors(quiet, {0.3f, 0.7f}) == std::vector<float>{0.3f}));
+
+    // Audible material is left to the model, even without a clear attack (a hat inside a cymbal wash).
+    CHECK((survivors(noise(kSr, 0.05f), {0.2f, 0.8f}) == std::vector<float>{0.2f, 0.8f}));
+
+    // Hits at the edges of the file must not read out of range.
+    CHECK((survivors(residue, {0.0f, 0.9999f, 5.0f}).size() <= 3));
+}
+
 void testOptionalModelParity() {
 #if !defined(_WIN32)
     const char* modelEnv = std::getenv("BREAKBONE_TEST_MODEL");
@@ -257,6 +302,12 @@ void testOptionalModelParity() {
               << "x RT) | unity null = " << nullDb << " dB | events = " << brk.events.size() << "\n";
     CHECK(nullDb < -120.0);
 
+    // Inaudible noise must not turn into a groove.
+    const auto hiss = noise(kSr * 4, 1.0e-4f);
+    const auto hissEvents = dec.decompile(hiss, hiss, kSr, opts).events.size();
+    std::cout << "  [model test] hits in -85 dBFS noise = " << hissEvents << "\n";
+    CHECK(hissEvents == 0);
+
     // Verify 8->6 additive fold preserves unity null!
     const auto folded6 = bb::foldStems8To6(brk.stems);
     double fErr = 0.0, fSig = 0.0;
@@ -284,6 +335,7 @@ int main() {
     testWavRoundTrip();
     testMidiEncoding();
     testOutputDirs();
+    testRemovePhantomEvents();
     testOptionalModelParity();
     if (gFailures == 0) {
         std::cout << "All breakbone_tests passed.\n";
