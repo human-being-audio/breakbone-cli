@@ -484,6 +484,66 @@ void estimateTempo(int numSamples, int sampleRate, std::span<const Event> events
     outBars = std::max(1, static_cast<int>(std::llround(durSec * static_cast<double>(outBpm) / 240.0)));
 }
 
+void removePhantomEvents(std::vector<Event>& events, std::span<const float> left, std::span<const float> right,
+                         int sampleRate) {
+    constexpr double kFaintPower = 1.0e-6;   // -60 dBFS
+    constexpr double kAttackRatio = 3.98107; // 6 dB
+    constexpr double kSilencePower = 1.0e-14;
+    constexpr int kPreBlocks = 12;
+    const int n = static_cast<int>(std::min(left.size(), right.size()));
+    const int block = std::max(1, sampleRate / 200); // 5 ms
+
+    struct Power {
+        double full = 0.0;
+        double high = 0.0; // of the first difference, so a faint hat still shows over low-frequency rumble
+    };
+    const auto blockPower = [&](int start) {
+        Power p;
+        const int lo = std::max(1, start);
+        const int hi = std::min(n, start + block);
+        for (int i = lo; i < hi; ++i) {
+            const auto u = static_cast<std::size_t>(i);
+            for (const auto& x : {left, right}) {
+                const double v = static_cast<double>(x[u]);
+                const double d = v - static_cast<double>(x[u - 1]);
+                p.full += v * v;
+                p.high += d * d;
+            }
+        }
+        const double count = 2.0 * std::max(1, hi - lo);
+        return Power{p.full / count, p.high / count};
+    };
+    const auto median = [](std::vector<double>& v) {
+        if (v.empty())
+            return 0.0;
+        const auto mid = v.begin() + static_cast<std::ptrdiff_t>(v.size() / 2);
+        std::nth_element(v.begin(), mid, v.end());
+        return *mid;
+    };
+
+    std::erase_if(events, [&](const Event& e) {
+        const int onset = static_cast<int>(std::lround(e.timeSec * static_cast<float>(sampleRate)));
+        Power hit; // loudest 5 ms from 10 ms before the reported onset to 25 ms after it
+        for (int k = -2; k < 5; ++k) {
+            const Power p = blockPower(onset + k * block);
+            hit.full = std::max(hit.full, p.full);
+            hit.high = std::max(hit.high, p.high);
+        }
+        if (hit.full >= kFaintPower)
+            return false;
+
+        std::vector<double> preFull;
+        std::vector<double> preHigh;
+        for (int k = 3; k < 3 + kPreBlocks && onset - k * block >= 0; ++k) {
+            const Power p = blockPower(onset - k * block);
+            preFull.push_back(p.full);
+            preHigh.push_back(p.high);
+        }
+        return hit.full < kAttackRatio * std::max(kSilencePower, median(preFull)) &&
+               hit.high < kAttackRatio * std::max(kSilencePower, median(preHigh));
+    });
+}
+
 double measureUnityNullDb(const DecompiledBreak& brk) noexcept {
     if (!brk.valid())
         return 0.0;
@@ -526,6 +586,8 @@ DecompiledBreak Decompiler::decompile(std::span<const float> left, std::span<con
     out.events = transcribe48kArbitrary(*this, workL, workR, options);
     if (options.cancel != nullptr && options.cancel->load(std::memory_order_relaxed))
         return {};
+
+    removePhantomEvents(out.events, workL, workR, kModelSampleRate);
 
     estimateTempo(nExt, sampleRate, out.events, out.detectedBpm, out.detectedBars);
 

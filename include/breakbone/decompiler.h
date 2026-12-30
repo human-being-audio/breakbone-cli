@@ -195,6 +195,11 @@ std::array<std::vector<float>, kLegacyStemCount * 2> foldStems8To6(
 // Estimates tempo BPM (from bar duration on short breaks, or kick/snare IOI on long tracks).
 void estimateTempo(int numSamples, int sampleRate, std::span<const Event> events, float& outBpm, int& outBars);
 
+// Removes hits that the audio does not support: fainter than -60 dBFS with no attack. Stage 1 standardizes every window
+// to its own level, so it reports hits in noise and separation residue that nobody can hear.
+void removePhantomEvents(std::vector<Event>& events, std::span<const float> left, std::span<const float> right,
+                         int sampleRate);
+
 // Computes worst-case unity-null residual in dB (10 * log10(||sum(stems) - original||^2 / ||original||^2)).
 double measureUnityNullDb(const DecompiledBreak& brk) noexcept;
 
