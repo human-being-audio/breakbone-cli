@@ -2,6 +2,7 @@
 #include "breakbone/audio_io.h"
 #include "breakbone/decompiler.h"
 #include "breakbone/midi.h"
+#include "breakbone/output_paths.h"
 #include "breakbone/sha256.h"
 
 #include <algorithm>
@@ -109,6 +110,20 @@ void testMidiEncoding() {
     const auto smf = bb::encodeDrumMidi(events, 120.0, 2.0);
     CHECK(smf.size() > 50);
     CHECK(smf[0] == 'M' && smf[1] == 'T' && smf[2] == 'h' && smf[3] == 'd');
+}
+
+void testOutputDirs() {
+    using Paths = std::vector<std::filesystem::path>;
+    CHECK((bb::planOutputDirs({"in/drums.wav"}, "") == Paths{"in/drums_stems"}));
+    CHECK((bb::planOutputDirs({"in/drums.wav"}, "out") == Paths{"out"}));
+    CHECK((bb::planOutputDirs({"a.wav", "b.flac"}, "out") == Paths{"out/a", "out/b"}));
+    CHECK((bb::planOutputDirs({"x/drums.wav", "y/drums.wav"}, "") == Paths{"x/drums_stems", "y/drums_stems"}));
+
+    // Inputs that differ only by extension, folder or letter case must not share an output folder.
+    CHECK((bb::planOutputDirs({"drums.wav", "drums.flac"}, "") == Paths{"drums_stems", "drums_stems_2"}));
+    CHECK((bb::planOutputDirs({"x/drums.wav", "y/drums.wav", "Drums.aiff"}, "out") ==
+           Paths{"out/drums", "out/drums_2", "out/Drums_3"}));
+    CHECK((bb::planOutputDirs({"a.wav", "a.flac", "a_2.wav"}, "out") == Paths{"out/a", "out/a_2", "out/a_2_2"}));
 }
 
 void testOptionalModelParity() {
@@ -268,6 +283,7 @@ int main() {
     testSha256();
     testWavRoundTrip();
     testMidiEncoding();
+    testOutputDirs();
     testOptionalModelParity();
     if (gFailures == 0) {
         std::cout << "All breakbone_tests passed.\n";

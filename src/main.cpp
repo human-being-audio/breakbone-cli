@@ -2,6 +2,7 @@
 #include "breakbone/audio_io.h"
 #include "breakbone/decompiler.h"
 #include "breakbone/midi.h"
+#include "breakbone/output_paths.h"
 #include "breakbone/sha256.h"
 
 #include <algorithm>
@@ -475,10 +476,11 @@ int main(int argc, char** argv) {
 
     const bool output6 = foldTo6 || (weights->stemCount() == bb::kLegacyStemCount);
     const bb::Decompiler decompiler(std::move(weights));
-    const bool multiInput = inputs.size() > 1;
+    const auto targetDirs = bb::planOutputDirs(inputs, outputDir);
     int failures = 0;
 
-    for (const auto& inputPath : inputs) {
+    for (std::size_t inputIndex = 0; inputIndex < inputs.size(); ++inputIndex) {
+        const fs::path& inputPath = inputs[inputIndex];
         if (fs::is_directory(inputPath)) {
             std::cerr << "Error: input is a directory, expected audio file(s): " << inputPath.string() << "\n";
             ++failures;
@@ -492,10 +494,7 @@ int main(int argc, char** argv) {
             continue;
         }
 
-        const fs::path targetDir =
-            outputDir.empty()
-                ? (inputPath.parent_path() / (inputPath.stem().string() + "_stems"))
-                : (multiInput ? (outputDir / inputPath.stem()) : outputDir);
+        const fs::path& targetDir = targetDirs[inputIndex];
         std::error_code ec;
         fs::create_directories(targetDir, ec);
         if (ec) {
