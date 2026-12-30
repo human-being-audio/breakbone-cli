@@ -1,84 +1,134 @@
-# Breakbone CLI
+<div align="center">
 
-> **Status: In development** — preview CLI (`v0.2.0`) and 8-stem De-Mix weights while the full Breakbone DAW plugin is in development.
->
-> **Research Manuscript & Interactive Audio Demos:** [humanbeingaudio.com/research/breakbone](https://humanbeingaudio.com/research/breakbone) — AI-authored scientific monograph (sole developer **Sean Dearnaley** × Gemini Neon · Extra High Reasoning) with 48 kHz lossless CC0 8-stem comparisons, architecture equations, controlled ablations, and compute ledger.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/breakbone-logotype-on-dark.svg">
+  <img src="docs/assets/breakbone-logotype-on-light.svg" alt="Breakbone" width="420">
+</picture>
 
-**Self-contained C++20 neural 8-stem De-Mix drum decompiler & 9-class MIDI extractor** by [Human Being Audio](https://humanbeingaudio.com) — no Python, PyTorch, or ONNX Runtime.
+### Turn any drum recording into 8 stems and MIDI, from the command line
 
-Breakbone takes any stereo drum recording — vintage breaks, 174 BPM neurofunk loops, full-length studio drum tracks, live kit recordings, or drum stems extracted by full-mix splitters like [Meta DeFormer](https://github.com/facebookresearch/DeFormer) — and decomposes it into **8 phase-coherent stereo stems** plus **9-class drum MIDI**, with exact **unity-null reconstruction (`< -125 dB`, `-138 dB` at native 48 kHz)**.
+[![CI](https://github.com/human-being-audio/breakbone-cli/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/human-being-audio/breakbone-cli/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/human-being-audio/breakbone-cli?label=release&color=ed8152)](https://github.com/human-being-audio/breakbone-cli/releases/latest)
+[![Code: Apache 2.0](https://img.shields.io/badge/code-Apache_2.0-5fc79a)](LICENSE)
+[![Weights: non-commercial](https://img.shields.io/badge/weights-non--commercial-8296d6)](LICENSE-MODEL.md)
 
-- **No ML runtime dependencies:** Pure C++20 inference (vendored single-header BSD `pocketfft`, Apple Accelerate BLAS on macOS, AVX2+FMA on x86-64). Builds in ~3 seconds with only CMake + a C++20 compiler.
-- **Weights fetched separately from Hugging Face:** On first run, `breakbone` downloads and SHA-256 verifies [`Breakbone-v3.bbm`](https://huggingface.co/seandearnaley/breakbone) (`23.83 MB`, `BBM2` mixed fp16/int8) from Hugging Face via `curl` into `~/.cache/breakbone/` (or runs fully offline with `--model /path/to/Breakbone-v3.bbm`). WAV files are decoded natively; non-WAV inputs (`FLAC`, `AIFF`, `MP3`, `M4A`, `OGG`) optionally use `afconvert` (macOS) or `ffmpeg`.
-- **Arbitrary track length + Global Kit Fingerprint:** Automatically runs Pass-1 track-level Global Kit Fingerprint pooling plus parallel multi-threaded `4.0 s` overlap-add windows (`0.75 s` raised-cosine crossfade) across full 3–10+ minute drum tracks with bounded memory (**`7.4× realtime` on Apple M4 Studio `-j 8`**, ~`7.5 s` for a 55 s stereo 48 kHz drum track; `1.16 s` for a 4.0 s break).
-- **Exact unity null + optional 6-stem fold:** Summing all 8 output stems reproduces the original input to `-138 dB` at native 48 kHz (`< -125 dB` across arbitrary sample rates). Pass `--fold-6` to combine `Ride / Crash + Toms + Clap / Perc` additively into a compact 6-stem layout (`05_Ride_Perc.wav`) with identical unity null.
+[Install](#install) · [Quickstart](#quickstart) · [Full songs](#split-a-full-song-into-19-stems) · [Benchmarks](#architecture-and-benchmarks) · [Research and audio demos](https://humanbeingaudio.com/research/breakbone)
 
----
+<img src="docs/assets/stems.svg" alt="A drum recording separated into kick, snare, ghost snare, hats, ride and crash, toms, clap and percussion, and room stems" width="100%">
 
-## Output Stems & MIDI
+</div>
 
-| Output File | CLI Key | Contents |
+Breakbone takes breaks, loops, live kits and full drum tracks and separates them into **8 stereo stems** plus a **9-class General MIDI groove**. Add the stems back together and you get your original recording, with a residual around `-125 dB`.
+
+- **One small binary.** Pure C++20, with no Python, PyTorch or ONNX Runtime to install.
+- **Runs on your machine.** The 24 MB model downloads once and is checksum-verified. After that everything works offline.
+- **Any length.** Long tracks are processed in overlapping windows, with a kit fingerprint that keeps the separation consistent from start to finish.
+
+> [!NOTE]
+> Breakbone CLI is a preview (`v0.2.0`) while the [Breakbone DAW plugin](#the-breakbone-plugin) is in development.
+
+## Install
+
+**macOS and Linux**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/human-being-audio/breakbone-cli/main/scripts/install.sh | sh
+```
+
+**Windows** (PowerShell)
+
+```powershell
+irm https://raw.githubusercontent.com/human-being-audio/breakbone-cli/main/scripts/install.ps1 | iex
+```
+
+Or download an archive and put `breakbone` somewhere on your `PATH`:
+
+| Platform | Download | Requires |
 |---|---|---|
-| `01_Kick.wav` | `kick` | Sub & beater kick drum |
-| `02_Main_Snare.wav` | `snare` | Primary backbeat / accented snare hits |
-| `03_Ghost_Snare.wav` | `ghost` | Quiet snare ghost notes, shuffles & drags |
-| `04_Hats.wav` | `hats` | Closed & open hi-hats (separated from tambourines/rides) |
-| `05_Ride_Crash.wav` | `ride` | Rides, crashes, splashes & china cymbals |
-| `06_Toms.wav` | `toms` | High, mid & floor toms (pitched shell drums) |
-| `07_Clap_Perc.wav` | `clap` | Claps, rimshots, sidesticks, tambourines & shakers |
-| `08_Room.wav` | `room` | Diffuse room ambience / kit tail (direct attack stripped) |
-| `Groove.mid` | — | General MIDI (Ch. 10, 480 PPQ) 9-class hit transcription (`36, 38, 40, 39, 42, 46, 51, 45, 54`) |
-| `events.json` | `--json` | Optional per-hit timestamps, drum class, MIDI note, velocity & confidence |
+| macOS, Apple silicon and Intel | [`breakbone-macos-universal.tar.gz`](https://github.com/human-being-audio/breakbone-cli/releases/latest/download/breakbone-macos-universal.tar.gz) | macOS 13.3 or later |
+| Windows x64 | [`breakbone-windows-x64.zip`](https://github.com/human-being-audio/breakbone-cli/releases/latest/download/breakbone-windows-x64.zip) | CPU with AVX2 |
+| Linux x64 | [`breakbone-linux-x64.tar.gz`](https://github.com/human-being-audio/breakbone-cli/releases/latest/download/breakbone-linux-x64.tar.gz) | glibc 2.35 or later, CPU with AVX2 |
+| Linux arm64 | [`breakbone-linux-arm64.tar.gz`](https://github.com/human-being-audio/breakbone-cli/releases/latest/download/breakbone-linux-arm64.tar.gz) | glibc 2.35 or later |
 
----
+<details>
+<summary><b>macOS or Windows blocks the downloaded file</b></summary>
 
-## Build
+<br>
 
-Requirements: CMake 3.20+ and a C++20 compiler (Apple Clang, GCC 11+, Clang 14+, or MSVC 2022). No internet access or package manager required — BSD-licensed `pocketfft` is vendored in `third_party/pocketfft`.
+The binaries are not yet signed with an Apple or Microsoft certificate, so a copy downloaded through a browser triggers a warning. The install scripts above avoid it. For a manual download on macOS, clear the flag with:
+
+```sh
+xattr -d com.apple.quarantine breakbone
+```
+
+On Windows, choose **More info**, then **Run anyway**. Every release includes `SHA256SUMS`, and you can confirm that a file was built by this repository with `gh attestation verify <file> --repo human-being-audio/breakbone-cli`.
+
+</details>
+
+### Build from source
+
+You need CMake 3.20 or later and a C++20 compiler (Apple Clang, GCC 11+, Clang 14+ or MSVC 2022). There are no other dependencies.
 
 ```sh
 git clone https://github.com/human-being-audio/breakbone-cli.git
 cd breakbone-cli
 cmake -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --parallel
-ctest --test-dir build --output-on-failure
+cmake --build build --config Release --parallel
+ctest --test-dir build -C Release --output-on-failure
 ```
 
-Optional install to `/usr/local/bin/breakbone`:
+To install it to `/usr/local/bin`:
 
 ```sh
-cmake --install build --prefix /usr/local
+sudo cmake --install build --prefix /usr/local
 ```
-
----
 
 ## Quickstart
 
-On first run, `breakbone` fetches and SHA-256 verifies [`Breakbone-v3.bbm`](https://huggingface.co/seandearnaley/breakbone) (`23.83 MB`) from Hugging Face into `~/.cache/breakbone/`, or you can point directly to a local file with `--model` / `$BREAKBONE_MODEL`.
+```sh
+breakbone drums.wav
+```
+
+The stems and `Groove.mid` land in `drums_stems/` beside your file. The first run downloads the [model](https://huggingface.co/seandearnaley/breakbone) to `~/.cache/breakbone/`.
 
 ```sh
-# Extract all 8 stems + Groove.mid from a break or full drum track
-breakbone drums.wav
-
-# Specify output directory, 24-bit WAV, JSON hit log, and unity-null verification
+# Choose the folder, write 24-bit WAV, log every hit, and measure the reconstruction
 breakbone full_drum_track.wav -o ./stems --format pcm24 --json --verify-null
 
-# Extract only Kick + Main Snare + Toms + Clap/Perc using 6 threads
-breakbone drums.wav --stems kick,snare,toms,clap -j 6
+# Only the stems you need
+breakbone drums.wav --stems kick,snare,toms,clap
 
-# Fold additively into compact 6-stem layout (05_Ride_Perc.wav)
+# Six stems: ride, crash, toms, claps and percussion combined
 breakbone drums.wav --fold-6
 
-# Batch extract multiple files (model loads once)
+# Several files at once, each in its own folder
 breakbone track1.wav track2.flac track3.aiff -o ./batch_out
 
-# Point explicitly to local weights (offline mode)
+# Fully offline, with your own copy of the model
 breakbone drums.wav --model /path/to/Breakbone-v3.bbm
 ```
 
-Non-WAV formats (`FLAC`, `AIFF`, `MP3`, `M4A`, `OGG`) are decoded transparently via `afconvert` (macOS) or `ffmpeg` if available on `PATH`.
+WAV is read natively. FLAC, AIFF, MP3, M4A and OGG are decoded with `afconvert` on macOS or `ffmpeg` elsewhere.
 
-### CLI Options
+### What you get
+
+| File | `--stems` key | Contents |
+|---|---|---|
+| `01_Kick.wav` | `kick` | Sub and beater |
+| `02_Main_Snare.wav` | `snare` | Backbeats and accents |
+| `03_Ghost_Snare.wav` | `ghost` | Ghost notes, shuffles and drags |
+| `04_Hats.wav` | `hats` | Closed and open hi-hats |
+| `05_Ride_Crash.wav` | `ride` | Rides, crashes, splashes and chinas |
+| `06_Toms.wav` | `toms` | High, mid and floor toms |
+| `07_Clap_Perc.wav` | `clap` | Claps, rimshots, sidesticks, tambourines and shakers |
+| `08_Room.wav` | `room` | Room ambience and kit tail |
+| `Groove.mid` | | General MIDI drums on channel 10, 480 PPQ |
+| `events.json` | `--json` | Time, class, velocity and confidence for every hit |
+
+<details>
+<summary><b>All options</b></summary>
+
+<br>
 
 ```
 -o, --output <dir>      Output directory (default: <input>_stems/ beside input)
@@ -98,31 +148,63 @@ Non-WAV formats (`FLAC`, `AIFF`, `MP3`, `M4A`, `OGG`) are decoded transparently 
 -q, --quiet             Suppress progress output
 ```
 
----
+</details>
 
-## 19-Stem Full-Song Pipeline (DeFormer + Breakbone)
+## Split a full song into 19 stems
 
-Breakbone is trained strictly on **drum tracks** (isolated kits, breaks, drum buses, or extracted drum stems — including synthetic upstream full-mix splitter cascade artifacts), not full mixes containing vocals, bass, or synths.
+Breakbone is trained on drums alone, so a full mix needs its drums extracted first. The included script does both steps with [Meta DeFormer](https://github.com/facebookresearch/DeFormer):
 
-To decompose an entire mixed song into **19 phase-coherent stems + 9-class drum MIDI**, pair [Meta DeFormer](https://github.com/facebookresearch/DeFormer) (12 instrument stems) with `breakbone`:
+```mermaid
+flowchart LR
+    song([Full song]) --> deformer[DeFormer]
+    deformer --> other[11 instrument stems]
+    deformer --> drums[drums.wav]
+    drums --> breakbone[Breakbone]
+    breakbone --> stems[8 drum stems]
+    breakbone --> midi[Groove.mid]
+```
+
+**1. Set up DeFormer** (once). Install [pixi](https://pixi.sh), then:
+
+```sh
+git clone https://github.com/facebookresearch/DeFormer.git
+cd DeFormer
+pixi install
+mkdir -p checkpoints
+curl -L -o checkpoints/deformer_m.pt https://huggingface.co/facebook/DeFormer/resolve/main/deformer_m.pt
+```
+
+**2. Run the pipeline** (macOS or Linux) from your `breakbone-cli` checkout, with `breakbone` on your `PATH`:
 
 ```sh
 DEFORMER_DIR=/path/to/DeFormer ./scripts/deformer_19stem.sh /path/to/song.wav ./output_19stems
 ```
 
-1. **DeFormer** splits the song into 12 instrument families (`drums`, `bass`, `vocals`, `piano`, `ac_guitar`, `e_guitar`, `wind`, `pitched_perc`, `keys`, `sitar`, `sfx`, `strings`).
-2. **Breakbone** shatters DeFormer's `drums.wav` into `01_Kick`–`08_Room` + `Groove.mid` at `-138 dB` unity null so all 19 stems stay sample-aligned.
+The 11 instrument stems and the full drum mix go to `output_19stems/deformer/<song>/`, and the 8 drum stems and MIDI go to `output_19stems/drums_8stem/`.
 
----
+> [!TIP]
+> DeFormer is built for NVIDIA GPUs. Without one it runs on the CPU, where a full song can take hours. Its smaller model is faster: download `deformer_s.pt` the same way and add `DEFORMER_CKPT=checkpoints/deformer_s.pt` to the command.
+>
+> DeFormer's code and weights are licensed CC BY-NC 4.0.
 
-## Architecture & Benchmarks (`Breakbone-v3.bbm`)
+## Architecture and benchmarks
+
+<details>
+<summary><b>How the model works</b></summary>
+
+<br>
 
 Breakbone is a two-stage clean-room neural cascade (`23.83 MB` `BBM2` mixed fp16/int8 bundle, `19.77M` params total, trained on **313 strictly kit-disjoint, 100% commercially cleared `CC0 1.0` / `CC BY 4.0` / HBA kits**, including 1,016 native 16-channel multi-mic DrumGizmo room-mic hits):
 
 1. **Stage 1 — `Breakbone-Transcribe`** (`10.21M` params): 6-layer Macaron Conformer operating at `2.67 ms` hop (`48 kHz`) predicting 9 drum hit classes (+ `any_snare`), sub-frame onset offsets, and strike velocities (`0.9418` F1 @ 20 ms on held-out real human GMD drummers, `1.41 ms` median timing error; `0.46 ms` on R3 studio).
 2. **Stage 2 — `Breakbone-Refine`** (`9.56M` params): Clean-room **8-Stem U-Net Bottleneck De-Mix Band-Split RoFormer + `FIS-RoPE`** (`24` drum-tuned subbands, `5.33 ms` full temporal resolution across 4 shared layers + skip fusion, `S=8` cross-stem Time → Frequency → Stem attention with Frequency-Indexed Stereo RoPE, optional `8×128` Global Kit Fingerprint FiLM, and exact mixture-consistent complex masking).
 
-### Zero-Oracle Unseen-Kit Benchmarks (Median SI-SDR, dB)
+</details>
+
+<details>
+<summary><b>Results on unseen kits</b> (median SI-SDR)</summary>
+
+<br>
 
 | Benchmark (strictly unseen kits & drummers) | Avg SI-SDR | Per-Stem Highlights | Worst Null | Silent Leak |
 |---|---:|---|---:|---:|
@@ -133,15 +215,19 @@ Breakbone is a two-stage clean-room neural cascade (`23.83 MB` `BBM2` mixed fp16
 | **R6: Native 8-Stem Studio + Vintage** (`Avg8`) | **`+5.70 dB`** | `K +10.5`, `MS +9.4`, `RC +9.3`, `GH +5.5`, `T +5.4`, `CP +3.3`, `H +2.1`, `Rm +0.1` | `-125.6 dB` | **`-47.9 dB`** |
 | **R5: 32 s Multi-Section Long-Form OLA** (`Avg8`) | **`+3.70 dB`** | `K +10.3`, `T +6.4`, `MS +5.0`, `CP +3.2`, `H +2.5`, `RC +2.4` (`breakdown +1.79`) | `-125.9 dB` | — |
 
----
+</details>
 
-## Looking for the Real-Time DAW Instrument?
+The [research manuscript](https://humanbeingaudio.com/research/breakbone) covers the full method, ablations and 48 kHz audio comparisons. It is AI-authored: sole developer Sean Dearnaley with Gemini Neon.
 
-This CLI provides offline stem & MIDI extraction. The full real-time **Breakbone** VST3 / AU / CLAP DAW instrument — with **9× stereo phase-aligned multi-outputs (`Main` + 8 stems)**, **interactive 9-class neural hit pill editing**, **STN Snare & Toms Retune**, **Ghost Rescue**, **Clap Snap**, **phase-locked Sub-Kick Swap**, **HIIR-oversampled Bus Drive**, and **drag-and-drop WAV/MIDI** — is currently **in development** at [humanbeingaudio.com](https://humanbeingaudio.com).
+## The Breakbone plugin
 
----
+A real-time VST3, AU and CLAP instrument is in development. It adds a separate output for each stem, editable hits, snare and tom retuning, sub-kick replacement, bus drive, and drag-and-drop WAV and MIDI. Follow it at [humanbeingaudio.com](https://humanbeingaudio.com).
 
-## Licensing
+## Contributing
 
-- **CLI & Inference Source Code:** Licensed under the **Apache License 2.0** ([LICENSE](LICENSE)). Vendored `pocketfft` is BSD-3-Clause ([third_party/pocketfft/LICENSE.md](third_party/pocketfft/LICENSE.md)).
-- **Pre-trained Model Weights ([`Breakbone-v3.bbm`](https://huggingface.co/seandearnaley/breakbone)):** Licensed separately under the **Human Being Audio Breakbone Non-Commercial Model License v1.0** ([LICENSE-MODEL.md](LICENSE-MODEL.md)) — free for personal and research use; commercial embedding, hosted APIs, and model distillation require a commercial license from [humanbeingaudio.com](https://humanbeingaudio.com).
+Bug reports and pull requests are welcome. For a separation problem, [open an issue](https://github.com/human-being-audio/breakbone-cli/issues) with the command you ran, your platform and, if you can share it, a short clip.
+
+## License
+
+- **Code:** [Apache License 2.0](LICENSE). The vendored `pocketfft` is [BSD-3-Clause](third_party/pocketfft/LICENSE.md).
+- **Model weights:** [Breakbone Non-Commercial Model License](LICENSE-MODEL.md). Free for personal and research use. Commercial embedding, hosted APIs and model distillation need a license from [Human Being Audio](https://humanbeingaudio.com).
