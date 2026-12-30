@@ -21,11 +21,13 @@ add_library(breakbone_core STATIC
     include/breakbone/audio_io.h
     include/breakbone/decompiler.h
     include/breakbone/midi.h
+    include/breakbone/output_paths.h
     include/breakbone/sha256.h
     src/audio_io.cpp
     src/decompiler.cpp
     src/gemm.h
     src/midi.cpp
+    src/output_paths.cpp
     src/refiner.cpp
     src/sha256.cpp
     src/stft.h
