@@ -8,10 +8,17 @@
 #include <thread>
 #include <vector>
 
+// MSVC never defines __FMA__, but /arch:AVX2 enables FMA along with AVX2.
+#if defined(__AVX2__) && (defined(__FMA__) || defined(_MSC_VER))
+#define BREAKBONE_USE_AVX2 1
+#endif
+
 #if defined(__APPLE__)
 #include <Accelerate/Accelerate.h>
-#elif defined(__AVX2__) && defined(__FMA__)
+#elif defined(BREAKBONE_USE_AVX2)
 #include <immintrin.h>
+#elif defined(__aarch64__)
+#include <arm_neon.h>
 #endif
 
 namespace bb::ml {
@@ -36,7 +43,7 @@ inline void sgemm(bool transA, bool transB, int M, int N, int K, float alpha, co
         }
     }
 
-#if defined(__AVX2__) && defined(__FMA__)
+#if defined(BREAKBONE_USE_AVX2)
     if (!transA && !transB) {
         constexpr int kBlock = 64;
         for (int k0 = 0; k0 < K; k0 += kBlock) {
@@ -82,6 +89,51 @@ inline void sgemm(bool transA, bool transB, int M, int N, int K, float alpha, co
                 alignas(32) float tmp[8];
                 _mm256_store_ps(tmp, acc);
                 float sum = (tmp[0] + tmp[1]) + (tmp[2] + tmp[3]) + (tmp[4] + tmp[5]) + (tmp[6] + tmp[7]);
+                for (; k < K; ++k)
+                    sum += aRow[k] * bRow[k];
+                cRow[j] += alpha * sum;
+            }
+        }
+        return;
+    }
+#elif defined(__aarch64__)
+    // Same loop order as the AVX2 path: row updates for A * B, dot products for A * B^T.
+    if (!transA && !transB) {
+        constexpr int kBlock = 64;
+        for (int k0 = 0; k0 < K; k0 += kBlock) {
+            const int kEnd = std::min(K, k0 + kBlock);
+            for (int i = 0; i < M; ++i) {
+                float* cRow = C + static_cast<std::size_t>(i) * static_cast<std::size_t>(ldc);
+                const float* aRow = A + static_cast<std::size_t>(i) * static_cast<std::size_t>(lda);
+                for (int k = k0; k < kEnd; ++k) {
+                    const float aVal = alpha * aRow[k];
+                    const float* bRow = B + static_cast<std::size_t>(k) * static_cast<std::size_t>(ldb);
+                    int j = 0;
+                    for (; j + 8 <= N; j += 8) {
+                        vst1q_f32(cRow + j, vfmaq_n_f32(vld1q_f32(cRow + j), vld1q_f32(bRow + j), aVal));
+                        vst1q_f32(cRow + j + 4, vfmaq_n_f32(vld1q_f32(cRow + j + 4), vld1q_f32(bRow + j + 4), aVal));
+                    }
+                    for (; j < N; ++j)
+                        cRow[j] += aVal * bRow[j];
+                }
+            }
+        }
+        return;
+    }
+    if (!transA && transB) {
+        for (int i = 0; i < M; ++i) {
+            const float* aRow = A + static_cast<std::size_t>(i) * static_cast<std::size_t>(lda);
+            float* cRow = C + static_cast<std::size_t>(i) * static_cast<std::size_t>(ldc);
+            for (int j = 0; j < N; ++j) {
+                const float* bRow = B + static_cast<std::size_t>(j) * static_cast<std::size_t>(ldb);
+                float32x4_t acc0 = vdupq_n_f32(0.0f);
+                float32x4_t acc1 = vdupq_n_f32(0.0f);
+                int k = 0;
+                for (; k + 8 <= K; k += 8) {
+                    acc0 = vfmaq_f32(acc0, vld1q_f32(aRow + k), vld1q_f32(bRow + k));
+                    acc1 = vfmaq_f32(acc1, vld1q_f32(aRow + k + 4), vld1q_f32(bRow + k + 4));
+                }
+                float sum = vaddvq_f32(vaddq_f32(acc0, acc1));
                 for (; k < K; ++k)
                     sum += aRow[k] * bRow[k];
                 cRow[j] += alpha * sum;
