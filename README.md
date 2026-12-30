@@ -199,7 +199,7 @@ The 11 instrument stems and the full drum mix go to `output_19stems/deformer/<so
 Breakbone is a two-stage clean-room neural cascade (`23.83 MB` `BBM2` mixed fp16/int8 bundle, `19.77M` params total, trained on **313 strictly kit-disjoint, 100% commercially cleared `CC0 1.0` / `CC BY 4.0` / HBA kits**, including 1,016 native 16-channel multi-mic DrumGizmo room-mic hits):
 
 1. **Stage 1 — `Breakbone-Transcribe`** (`10.21M` params): 6-layer Macaron Conformer operating at `2.67 ms` hop (`48 kHz`) predicting 9 drum hit classes (+ `any_snare`), sub-frame onset offsets, and strike velocities (`0.9418` F1 @ 20 ms on held-out real human GMD drummers, `1.41 ms` median timing error; `0.46 ms` on R3 studio).
-2. **Stage 2 — `Breakbone-Refine`** (`9.56M` params): Clean-room **8-Stem U-Net Bottleneck De-Mix Band-Split RoFormer + `FIS-RoPE`** (`24` drum-tuned subbands, `5.33 ms` full temporal resolution across 4 shared layers + skip fusion, `S=8` cross-stem Time → Frequency → Stem attention with Frequency-Indexed Stereo RoPE, optional `8×128` Global Kit Fingerprint FiLM, and exact mixture-consistent complex masking).
+2. **Stage 2 — `Breakbone-Refine`** (`9.56M` params): Clean-room **8-Stem U-Net Bottleneck De-Mix Band-Split RoFormer + `FIS-RoPE`** (`28` drum-tuned subbands, `5.33 ms` full temporal resolution across 4 shared encoder layers [`D=256`] + gated U-Net skip fusion, 2 joint `S=8` cross-stem Time → Macro-Band → Stem De-Mix layers [`D=128`, 14 paired macro-bands, 2× temporal stride] with Frequency-Indexed Stereo RoPE, optional `8×128` Global Kit Fingerprint FiLM, and exact mixture-consistent complex masking).
 
 </details>
 

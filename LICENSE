@@ -178,6 +178,6 @@
    Copyright 2026 Human Being Audio
 
    NOTE: This Apache 2.0 license applies ONLY to the source code in this
-   repository. Pre-trained neural model weights (including Breakbone-v2.bbm)
+   repository. Pre-trained neural model weights (including Breakbone-v3.bbm)
    are distributed separately under the Human Being Audio Breakbone
-   Non-Commercial Model License (see LICENSE-MODEL.md).
+   Model License v1.1 (see LICENSE-MODEL.md).
