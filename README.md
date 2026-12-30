@@ -12,13 +12,15 @@
 [![Code: Apache 2.0](https://img.shields.io/badge/code-Apache_2.0-5fc79a)](LICENSE)
 [![Your stems: commercial use OK](https://img.shields.io/badge/your_stems-commercial_use_OK-8296d6)](#license)
 
-[Install](#install) · [Quickstart](#quickstart) · [Full songs](#split-a-full-song-into-19-stems) · [Benchmarks](#architecture-and-benchmarks) · [Research and audio demos](https://humanbeingaudio.com/research/breakbone)
+**[Try it in your browser](https://huggingface.co/spaces/seandearnaley/breakbone)** · [Install](#install) · [Quickstart](#quickstart) · [Full songs](#split-a-full-song-into-19-stems) · [Benchmarks](#architecture-and-benchmarks) · [Research and audio demos](https://humanbeingaudio.com/research/breakbone)
 
 <img src="docs/assets/stems.svg" alt="A drum recording separated into kick, snare, ghost snare, hats, ride and crash, toms, clap and percussion, and room stems" width="100%">
 
 </div>
 
 Breakbone takes breaks, loops, live kits and full drum tracks and separates them into **8 stereo stems** plus a **9-class General MIDI groove**. Add the stems back together and you get your original recording, with a residual around `-125 dB`.
+
+**[Try the browser demo](https://huggingface.co/spaces/seandearnaley/breakbone)** with your own drums. There is nothing to install, and your audio stays on your computer.
 
 - **One small binary.** Pure C++20, with no Python, PyTorch or ONNX Runtime to install.
 - **Runs on your machine.** The 24 MB model downloads once and is checksum-verified. After that everything works offline.
