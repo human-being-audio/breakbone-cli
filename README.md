@@ -127,6 +127,8 @@ WAV is read natively. FLAC, AIFF, MP3, M4A and OGG are decoded with `afconvert` 
 | `Groove.mid` | | General MIDI drums on channel 10, 480 PPQ |
 | `events.json` | `--json` | Time, class, velocity and confidence for every hit |
 
+`Groove.mid` keeps the feel of the performance. Every hit lands where it was played, with its own velocity, and nothing is quantized. The file's tempo is worked out from the hits, or from the length when you give it a loop cut to whole bars. If you already know the tempo, pass it with `--bpm`, because an estimate can come out at half or double speed. Start the file on a downbeat if you want the hits to line up with the bars in your DAW.
+
 <details>
 <summary><b>All options</b></summary>
 

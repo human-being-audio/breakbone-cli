@@ -192,7 +192,8 @@ std::vector<float> eventsToCondRoll(std::span<const Event> events, int numFrames
 std::array<std::vector<float>, kLegacyStemCount * 2> foldStems8To6(
     const std::array<std::vector<float>, kStemCount * 2>& stems8);
 
-// Estimates tempo BPM (from bar duration on short breaks, or kick/snare IOI on long tracks).
+// Estimates tempo from how the hits fit a 4/4 bar. A file cut to a whole number of bars gets its exact tempo from its
+// length, as long as the hits agree. Falls back to the length, then to 120 BPM, when there are fewer than four hits.
 void estimateTempo(int numSamples, int sampleRate, std::span<const Event> events, float& outBpm, int& outBars);
 
 // Removes hits that the audio does not support: fainter than -60 dBFS with no attack. Stage 1 standardizes every window
