@@ -31,6 +31,7 @@ add_library(breakbone_core STATIC
     src/refiner.cpp
     src/sha256.cpp
     src/stft.h
+    src/tempo.cpp
     src/transcriber.cpp
     src/weights.cpp
     src/weights.h

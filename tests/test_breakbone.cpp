@@ -171,6 +171,100 @@ void testRemovePhantomEvents() {
     CHECK((survivors(residue, {0.0f, 0.9999f, 5.0f}).size() <= 3));
 }
 
+// A break with kicks and snares on a common pattern, 8th-note hats and up to 8 ms of human looseness.
+struct TestBreak {
+    double bpm = 120.0;
+    double barsPlayed = 4.0;
+    double startSec = 0.0;    // where the first downbeat falls
+    bool shuffle = false;     // hats and pickups on triplets
+    bool shiftedCrop = false; // drop the first half bar or so, so the file does not begin on a downbeat
+};
+
+std::vector<bb::Event> playBreak(const TestBreak& b) {
+    const auto jitter = noise(4096, 0.008f);
+    std::size_t n = 0;
+    std::vector<bb::Event> out;
+    const double beat = 60.0 / b.bpm;
+    const auto hit = [&](double beats, bb::DrumClass cls, float velocity) {
+        const double t = b.startSec + beats * beat + static_cast<double>(jitter[n++ % jitter.size()]);
+        const double cropped = b.shiftedCrop ? t - 2.3 * beat : t;
+        if (cropped >= 0.0 || !b.shiftedCrop)
+            out.push_back(bb::Event{static_cast<float>(std::max(0.0, cropped)), cls, velocity, 0.9f, false});
+    };
+    const double late = b.shuffle ? 2.0 / 3.0 : 0.5;
+    for (double bar = 0.0; bar < b.barsPlayed; bar += 1.0) {
+        const double at = bar * 4.0;
+        for (const double k : {0.0, 2.0 + late})
+            hit(at + k, bb::DrumClass::kick, 0.9f);
+        for (const double s : {1.0, 3.0})
+            hit(at + s, bb::DrumClass::mainSnare, 0.9f);
+        hit(at + 1.0 + late, bb::DrumClass::ghostSnare, 0.3f);
+        for (int i = 0; i < 4; ++i) {
+            hit(at + i, bb::DrumClass::hatClosed, 0.6f);
+            hit(at + i + late, bb::DrumClass::hatClosed, 0.4f);
+        }
+    }
+    std::sort(out.begin(), out.end(), [](const auto& x, const auto& y) { return x.timeSec < y.timeSec; });
+    return out;
+}
+
+struct Tempo {
+    float bpm = 0.0f;
+    int bars = 0;
+};
+
+Tempo tempoOf(const std::vector<bb::Event>& events, double durationSec) {
+    Tempo t;
+    bb::estimateTempo(static_cast<int>(std::lround(durationSec * 48000.0)), 48000, events, t.bpm, t.bars);
+    return t;
+}
+
+bool isNear(float value, double expected, double tolerance) {
+    return std::abs(static_cast<double>(value) - expected) <= tolerance;
+}
+
+void testEstimateTempo() {
+    for (const double bpm : {87.0, 94.0, 120.0, 138.0, 165.0, 174.0}) {
+        const double bar = 240.0 / bpm;
+
+        // A loop cut exactly to length gets its tempo from that length, to the last decimal.
+        const auto loop = tempoOf(playBreak({.bpm = bpm}), 4.0 * bar);
+        CHECK(isNear(loop.bpm, bpm, 0.01));
+        CHECK(loop.bars == 4);
+
+        // A ringing tail, or a take that starts and stops anywhere, makes the file length meaningless.
+        const auto tail = tempoOf(playBreak({.bpm = bpm}), 4.0 * bar + 0.9);
+        CHECK(isNear(tail.bpm, bpm, bpm * 0.005));
+        const auto take = tempoOf(playBreak({.bpm = bpm, .barsPlayed = 6.0, .startSec = 0.35}), 6.0 * bar + 1.05);
+        CHECK(isNear(take.bpm, bpm, bpm * 0.005));
+        const auto cropped = tempoOf(playBreak({.bpm = bpm, .barsPlayed = 6.0, .shiftedCrop = true}), 5.6 * bar);
+        CHECK(isNear(cropped.bpm, bpm, bpm * 0.005));
+
+        // Longer recordings.
+        const auto song = tempoOf(playBreak({.bpm = bpm, .barsPlayed = 40.0, .startSec = 1.3}), 40.0 * bar + 3.0);
+        CHECK(isNear(song.bpm, bpm, bpm * 0.002));
+        CHECK(std::abs(song.bars - 41) <= 1);
+    }
+
+    // Triplets must not be read as 16ths at three quarters of the tempo.
+    const auto shuffle = tempoOf(playBreak({.bpm = 104.0, .barsPlayed = 6.0, .startSec = 0.2, .shuffle = true}), 14.9);
+    CHECK(isNear(shuffle.bpm, 104.0, 0.6));
+
+    // With nothing to go on, fall back to the length of a short file and to 120 BPM for a long one.
+    CHECK(isNear(tempoOf({}, 240.0 * 2.0 / 130.0).bpm, 130.0, 0.01));
+    CHECK(isNear(tempoOf({}, 95.0).bpm, 120.0, 0.0));
+    CHECK(tempoOf({}, 0.0).bpm > 0.0f);
+    CHECK(tempoOf({{0.1f, bb::DrumClass::kick, 0.9f, 0.9f, false}}, 0.2).bars >= 1);
+
+    // Hits the user muted do not count.
+    auto muted = playBreak({.bpm = 94.0, .barsPlayed = 6.0, .startSec = 0.35});
+    for (auto e : playBreak({.bpm = 151.0, .barsPlayed = 9.0, .startSec = 0.1})) {
+        e.muted = true;
+        muted.push_back(e);
+    }
+    CHECK(isNear(tempoOf(muted, 16.4).bpm, 94.0, 0.5));
+}
+
 void testOptionalModelParity() {
 #if !defined(_WIN32)
     const char* modelEnv = std::getenv("BREAKBONE_TEST_MODEL");
@@ -336,6 +430,7 @@ int main() {
     testMidiEncoding();
     testOutputDirs();
     testRemovePhantomEvents();
+    testEstimateTempo();
     testOptionalModelParity();
     if (gFailures == 0) {
         std::cout << "All breakbone_tests passed.\n";
