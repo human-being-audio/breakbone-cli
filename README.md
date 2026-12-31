@@ -196,7 +196,7 @@ The 11 instrument stems and the full drum mix go to `output_19stems/deformer/<so
 
 <br>
 
-Breakbone is a two-stage clean-room neural cascade (`23.83 MB` `BBM2` mixed fp16/int8 bundle, `19.77M` params total, trained on **313 strictly kit-disjoint, 100% commercially cleared `CC0 1.0` / `CC BY 4.0` / HBA kits**, including 1,016 native 16-channel multi-mic DrumGizmo room-mic hits):
+Breakbone is a two-stage clean-room neural cascade (`23.83 MB` `BBM2` mixed fp16/int8 bundle, `19.77M` params total, trained on **313 strictly kit-disjoint, 100% commercially cleared `CC0 1.0` / `CC BY 4.0` / HBA kits**, including 1,016 DrumGizmo hits recorded with 13 to 16 microphone channels):
 
 1. **Stage 1 — `Breakbone-Transcribe`** (`10.21M` params): 6-layer Macaron Conformer operating at `2.67 ms` hop (`48 kHz`) predicting 9 drum hit classes (+ `any_snare`), sub-frame onset offsets, and strike velocities (`0.9418` F1 @ 20 ms on held-out real human GMD drummers, `1.41 ms` median timing error; `0.46 ms` on R3 studio).
 2. **Stage 2 — `Breakbone-Refine`** (`9.56M` params): Clean-room **8-Stem U-Net Bottleneck De-Mix Band-Split RoFormer + `FIS-RoPE`** (`28` drum-tuned subbands, `5.33 ms` full temporal resolution across 4 shared encoder layers [`D=256`] + gated U-Net skip fusion, 2 joint `S=8` cross-stem Time → Macro-Band → Stem De-Mix layers [`D=128`, 14 paired macro-bands, 2× temporal stride] with Frequency-Indexed Stereo RoPE, optional `8×128` Global Kit Fingerprint FiLM, and exact mixture-consistent complex masking).
@@ -228,6 +228,20 @@ A real-time VST3, AU and CLAP instrument is in development. It adds a separate o
 ## Contributing
 
 Bug reports and pull requests are welcome. For a separation problem, [open an issue](https://github.com/human-being-audio/breakbone-cli/issues) with the command you ran, your platform and, if you can share it, a short clip.
+
+## Training data credits
+
+Breakbone was trained on open recordings that other people made and shared. These need attribution under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/):
+
+- **[Groove MIDI Dataset](https://magenta.withgoogle.com/datasets/groove) v1.0.0**, Google LLC. Created by Jon Gillick, Adam Roberts, Jesse Engel, Douglas Eck and David Bamman ([*Learning to Groove with Inverse Sequence Transformations*](https://arxiv.org/abs/1905.06118), ICML 2019). Drumming by Dillon Vado, Jonathan Fishman, Michaelle Goerlitz, Nick Woodbury and Randy Schwartz, with Jon Gillick, Mikey Steczo, Sam Berman and Sam Hancock.
+- **[MuldjordKit](https://drumgizmo.org/wiki/doku.php?id=kits:muldjordkit) 3.0**, Lars Muldjord and DrumGizmo.
+- **[DRSKit](https://drumgizmo.org/wiki/doku.php?id=kits:drskit) 2.1**, the DrumGizmo team and Jes Eiler of DRSDrums.
+- **[The Aasimonster](https://drumgizmo.org/wiki/doku.php?id=kits:the_aasimonster) 2.1**, the DrumGizmo team and DIE, converted to the 2.0 format by Chaot4.
+- **[CrocellKit](https://drumgizmo.org/wiki/doku.php?id=kits:crocellkit) 1.1**, the DrumGizmo team, Crocell and Jacob Olsen of JBOSound.
+
+Drum samples provided by DrumGizmo.org. For training, the recordings were cut, resampled to 48 kHz, mixed and processed with effects, and the MIDI was mapped to 9 drum classes. None of these creators endorse Breakbone.
+
+Every other outside source is CC0, and 83 kits came from Human Being Audio's own synths. [CREDITS.md](CREDITS.md) lists them all.
 
 ## License
 
